@@ -1,0 +1,25 @@
+Rust Tracker
+============
+Killfeed, Gegnerliste, Team-Status und Karte fuer Rust.
+
+Start
+  "Rust Tracker.exe" starten. Beim ersten Start fuehrt die Einrichtung durch:
+  1. Rust-Logdatei (wird automatisch gesucht)
+  2. Mit Steam bei Rust+ anmelden (fuer Team, Karte, Events)
+  3. Im Spiel pairen: ESC -> Rust+ -> "Pair with Server"
+
+Im Spiel
+  - Nach Kaempfen den Konsolenbefehl "combatlog" ausfuehren, am besten auf eine
+    Taste legen (F1-Konsole):  bind f3 combatlog
+    Nur dann stehen Waffe, Distanz und eigene Kills im Log.
+  - Namen von Gegnern lernt der Tracker, sobald sie dich einmal getoetet haben.
+
+Gut zu wissen
+  - Das Programm liest nur die Logdatei und nutzt die offizielle Rust+-Schnittstelle.
+    Es greift nicht ins Spiel ein.
+  - Die Rust+-Anmeldung gilt 14 Tage und wird in den Einstellungen erneuert.
+  - Fenster schliessen blendet nur aus. Beenden: Symbol im Infobereich -> Beenden.
+  - Eigene Daten liegen unter %APPDATA%\Rust Tracker (nicht im Programmordner).
+  - Windows zeigt beim ersten Start evtl. "Der Computer wurde durch Windows
+    geschuetzt", weil das Programm nicht signiert ist: "Weitere Informationen" ->
+    "Trotzdem ausfuehren".

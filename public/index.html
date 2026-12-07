@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rust Tracker</title>
+<style>
+  :root {
+    --bg: #14110e; --panel: #1d1915; --panel2: #26211b; --line: #362f27;
+    --text: #ece5da; --muted: #9c9285; --accent: #d9683a;
+    --team: #6fb1e0; --death: #e2574c; --kill: #7fbf5a; --warn: #e0b04a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 20px 20px 48px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 18px; }
+  h1 { font-size: 20px; margin: 0; letter-spacing: .02em; }
+  h1 span { color: var(--accent); }
+  .status { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--muted); font-size: 13px; flex: 1; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); margin-right: 6px; }
+  .dot.ok { background: var(--kill); } .dot.bad { background: var(--death); } .dot.idle { background: var(--warn); }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { background: none; border: 0; color: var(--muted); padding: 7px 14px; font: inherit; font-size: 13px; cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button.on { background: var(--panel2); color: var(--text); }
+  .seg button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .tile .n { font-size: 30px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .tile .l { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
+  .tile.k .n { color: var(--kill); } .tile.d .n { color: var(--death); }
+  .hint { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: 8px; padding: 10px 14px; color: var(--muted); font-size: 13.5px; margin-bottom: 18px; }
+  .hint b { color: var(--text); font-weight: 600; }
+  .cols { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 18px; align-items: start; }
+  @media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+  section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0; padding: 13px 16px; border-bottom: 1px solid var(--line); font-weight: 600; }
+  .feed { max-height: 70vh; overflow-y: auto; }
+  .ev { display: grid; grid-template-columns: 52px 1fr; gap: 10px; padding: 11px 16px; border-bottom: 1px solid var(--line); }
+  .ev:last-child { border-bottom: 0; }
+  .ev time { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; padding-top: 2px; }
+  .ev time small { display: block; font-size: 11px; }
+  .ev .t { overflow-wrap: anywhere; }
+  .ev .who { font-weight: 650; }
+  .dragname { cursor: grab; border-bottom: 1px dotted currentColor; }
+  .mapview.drop { outline: 2px dashed var(--accent); outline-offset: -4px; }
+  .ev.death .who { color: var(--death); } .ev.kill .who { color: var(--kill); } .ev.self { opacity: .55; }
+  .ev.team .who { color: var(--team); }
+  .team { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
+  .member { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 9px 14px; display: flex; align-items: center; gap: 4px; }
+  .member .sub { color: var(--muted); font-size: 12.5px; margin-left: 8px; }
+  .member.dead { border-color: var(--death); }
+  .ev .meta { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .ev .meta.miss { color: var(--warn); }
+  a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+  .tablewrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { padding: 9px 10px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-size: 12px; font-weight: 600; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: 0; }
+  td.name { white-space: normal; overflow-wrap: anywhere; min-width: 150px; }
+  td.name .id { color: var(--muted); font-size: 12px; display: block; }
+  .unknown { color: var(--muted); font-style: italic; }
+  .hot { color: var(--death); font-weight: 650; } .good { color: var(--kill); font-weight: 650; }
+  input.note { background: var(--bg); border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 5px 8px; font: inherit; font-size: 13px; width: 120px; }
+  .top { display: grid; grid-template-columns: minmax(0, 7fr) minmax(280px, 3fr); gap: 18px; margin-bottom: 18px; align-items: stretch; }
+  .top:has(#mapsec[hidden]) { grid-template-columns: 1fr; }
+  @media (max-width: 1000px) { .top { grid-template-columns: 1fr; } }
+  .feedsec { display: flex; flex-direction: column; max-height: calc(min(72vh, 760px) + 110px); }
+  .feedsec .feed { max-height: none; flex: 1; }
+  .mapbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  .mapbar h2 { border: 0; padding: 0; margin-right: 6px; }
+  .tools { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+  .tools button { background: var(--bg); border: 1px solid var(--line); color: var(--text); border-radius: 7px; padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+  .tools button.on { border-color: var(--accent); background: var(--panel2); }
+  .tools button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .mapbar .tip { color: var(--muted); font-size: 12.5px; flex: 1; min-width: 180px; }
+  .mapbar label { color: var(--muted); font-size: 12.5px; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  .mapview { position: relative; height: min(72vh, 760px); overflow: hidden; background: #0c1a24; border-radius: 0 0 10px 10px; cursor: grab; touch-action: none; user-select: none; }
+  .mapview.placing { cursor: crosshair; } .mapview.drag { cursor: grabbing; }
+  .mapinner { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  .mapinner img { display: block; pointer-events: none; }
+  .mapinner svg { position: absolute; left: 0; top: 0; pointer-events: none; }
+  .pin { position: absolute; transform: translate(-50%, -50%) scale(var(--inv, 1)); transform-origin: center; white-space: nowrap; pointer-events: none; }
+  .pin.gridl { transform: scale(var(--inv, 1)); transform-origin: 0 0; color: rgba(255,255,255,.42); font-size: 10px; padding: 2px 3px; }
+  .mapinner.far .gridl { display: none; }
+  .pin.mon { color: #f3ead9; font-size: 11px; text-shadow: 0 0 3px #000, 0 0 3px #000; opacity: .85; }
+  .pin.mk { pointer-events: auto; cursor: pointer; display: flex; align-items: center; gap: 5px; transform: translate(-11px, -50%) scale(var(--inv, 1)); transform-origin: 11px 50%; }
+  .badge { width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; color: #111; border: 2px solid #111; box-shadow: 0 0 0 1px rgba(255,255,255,.35); flex: none; }
+  .mk .lbl, .tm .lbl, .evt .lbl { font-size: 12px; font-weight: 600; color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 2px #000; }
+  .t-enemy { background: #e2574c; } .t-home { background: #7fbf5a; } .t-loot { background: #e0b04a; } .t-danger { background: #ef8a3c; } .t-note { background: #6fb1e0; } .t-death { background: #b9b2a8; }
+  .pin.tm { display: flex; align-items: center; gap: 5px; transform: translate(-7px, -50%) scale(var(--inv, 1)); transform-origin: 7px 50%; }
+  .tm .p { width: 14px; height: 14px; border-radius: 50%; background: #58c7ff; border: 2px solid #fff; flex: none; }
+  .tm.me .p { background: #7fbf5a; } .tm.off .p { background: #777; } .tm.dead .p { background: var(--death); }
+  .pin.evt { display: flex; align-items: center; gap: 5px; transform: translate(-8px, -50%) scale(var(--inv, 1)); transform-origin: 8px 50%; }
+  .evt .p { width: 16px; height: 16px; transform: rotate(45deg); background: #c38cff; border: 2px solid #fff; flex: none; }
+  .pop { position: absolute; z-index: 5; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 10px; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.5); width: 250px; cursor: default; }
+  .pop input { background: var(--bg); border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 6px 8px; font: inherit; font-size: 13px; }
+  .pop .row { display: flex; gap: 6px; justify-content: space-between; align-items: center; }
+  .pop button { background: var(--panel2); border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+  .pop button.del { color: var(--death); } .pop .where { color: var(--muted); font-size: 12px; }
+  .mapempty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); padding: 20px; text-align: center; }
+  .hbtn { background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 7px 14px; font: inherit; font-size: 13px; cursor: pointer; }
+  .hbtn:focus-visible, dialog button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .setup { background: var(--panel); border: 1px solid var(--accent); border-radius: 10px; padding: 14px 16px; margin-bottom: 18px; display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
+  .setup ol { margin: 0; padding-left: 20px; flex: 1; min-width: 260px; color: var(--muted); font-size: 14px; }
+  .setup .txt { flex: 1; min-width: 260px; font-size: 14px; } .setup .txt .sub { display: block; color: var(--muted); font-size: 13px; white-space: pre-line; margin-top: 3px; }
+  .hbtn.primary { background: var(--accent); border-color: var(--accent); color: #140b06; font-weight: 600; }
+  .setup li.done { text-decoration: line-through; opacity: .6; } .setup li.todo { color: var(--text); }
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 0; width: min(640px, 94vw); max-height: 90vh; }
+  dialog::backdrop { background: rgba(0,0,0,.6); }
+  .dhead { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); }
+  .dhead h2 { border: 0; padding: 0; font-size: 15px; text-transform: none; letter-spacing: 0; color: var(--text); }
+  .dbody { padding: 6px 18px 18px; }
+  .dbody h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 18px 0 8px; }
+  .dbody p { margin: 6px 0; font-size: 14px; } .dbody .sub { color: var(--muted); font-size: 13px; }
+  .dbody .ok { color: var(--kill); } .dbody .bad { color: var(--warn); } .dbody .err { color: var(--death); }
+  .frow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+  .frow input[type=text] { flex: 1; min-width: 220px; background: var(--bg); border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 7px 9px; font: inherit; font-size: 13px; }
+  dialog button { background: var(--panel2); border: 1px solid var(--line); color: var(--text); border-radius: 7px; padding: 7px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+  dialog button.primary { background: var(--accent); border-color: var(--accent); color: #140b06; font-weight: 600; }
+  dialog button:disabled { opacity: .5; cursor: default; }
+  .checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 6px 14px; }
+  .checks label, .dbody label.line { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; cursor: pointer; }
+  .empty { padding: 26px 16px; color: var(--muted); text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1><span>Rust</span> Tracker</h1>
+    <div class="status" id="status"></div>
+    <div class="seg" id="range" role="group" aria-label="Zeitraum">
+      <button data-r="session">Session</button><button data-r="today">Heute</button><button data-r="all">Alles</button>
+    </div>
+    <button class="hbtn" id="openSettings" type="button">Einstellungen</button>
+  </header>
+  <div class="setup" id="updbar" hidden></div>
+  <div class="setup" id="setup" hidden></div>
+  <div class="team" id="team" hidden></div>
+  <div class="tiles" id="tiles"></div>
+  <div class="hint" id="hint" hidden></div>
+  <div class="top">
+  <section class="mapsec" id="mapsec" hidden>
+    <div class="mapbar">
+      <h2>Karte</h2>
+      <div class="tools" id="tools" role="group" aria-label="Marker setzen"></div>
+      <span class="tip" id="maptip"></span>
+      <label><input type="checkbox" id="showGrid" checked> Raster</label>
+      <label><input type="checkbox" id="showMon" checked> Monumente</label>
+      <div class="tools"><button id="fit" type="button">Ganze Karte</button></div>
+    </div>
+    <div class="mapview" id="mapview"><div class="mapinner" id="mapinner"></div></div>
+  </section>
+    <section class="feedsec"><h2>Verlauf</h2><div class="feed" id="feed"></div></section>
+  </div>
+  <section><h2>Gegner</h2><div class="tablewrap" id="players"></div></section>
+</div>
+<dialog id="dlg" aria-labelledby="dlgTitle">
+  <div class="dhead"><h2 id="dlgTitle">Einstellungen</h2><button type="button" id="dlgClose">Schließen</button></div>
+  <div class="dbody" id="dlgBody"></div>
+</dialog>
+<script>
+const WEAPONS = { 'lr300': 'LR-300', 'semi_auto_rifle': 'SAR', 'pistol_revolver': 'Revolver', 'bow_hunting': 'Jagdbogen', 'ak47u': 'AK', 'pistol_semiauto': 'P2', 'm92': 'M92', 'python': 'Python', 'thompson': 'Thompson', 'smg': 'Custom SMG', 'mp5': 'MP5', 'bolt_rifle': 'Bolty', 'l96': 'L96', 'm39': 'M39', 'crossbow': 'Armbrust', 'compound_bow': 'Compoundbogen', 'shotgun_pump': 'Pumpgun', 'shotgun_waterpipe': 'Waterpipe', 'double_shotgun': 'Doppelflinte', 'spas12': 'Spas-12', 'pistol_eoka': 'Eoka', 'nailgun': 'Nailgun', 'm249': 'M249', 'hmlmg': 'HMLMG', 'sks': 'SKS' };
+const AREAS = { head: 'Kopf', chest: 'Brust', stomach: 'Bauch', arm: 'Arm', hand: 'Hand', leg: 'Bein', foot: 'Fuß' };
+const TEAM_TEXT = { online: 'ist online gekommen', offline: 'ist offline gegangen', death: 'ist gestorben', joined: 'ist dem Team beigetreten', left: 'hat das Team verlassen' };
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const weapon = (w) => { if (!w || w === 'N/A') return null; const k = w.replace(/\.entity$/, ''); return WEAPONS[k] || k.replace(/_/g, ' '); };
+const fmtTime = (ts) => new Date(ts).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+const fmtDay = (ts) => new Date(ts).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
+const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
+const hitText = (h) => { const p = []; const w = weapon(h.weapon); if (w) p.push(w); if (AREAS[h.area]) p.push(AREAS[h.area]); if (h.distance) p.push(h.distance.toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' m'); return p.join(' · '); };
+let dragging = false;
+// Spielername, der sich auf die Karte ziehen laesst (setzt dort eine Gegnerbasis)
+const whoEl = (name, cls) => {
+  const e = el('span', (cls || '') + ' dragname', name); e.draggable = true; e.title = 'Auf die Karte ziehen, um die Basis zu markieren';
+  e.addEventListener('dragstart', (ev) => { dragging = true; ev.dataTransfer.setData('application/x-rust-player', name); ev.dataTransfer.setData('text/plain', name); ev.dataTransfer.effectAllowed = 'copy'; });
+  e.addEventListener('dragend', () => { dragging = false; $('mapview').classList.remove('drop'); });
+  return e;
+};
+const steamLink = (id) => { const a = el('a', null, 'Steam-Profil'); a.href = 'https://steamcommunity.com/profiles/' + id; a.target = '_blank'; a.rel = 'noopener'; return a; };
+
+let range = localStorage.getItem('range') || 'session';
+function sinceParam() {
+  if (range === 'session') return 'session';
+  if (range === 'today') { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); }
+  return 0;
+}
+document.querySelectorAll('#range button').forEach((b) => b.addEventListener('click', () => { range = b.dataset.r; localStorage.setItem('range', range); refresh(); }));
+
+function render(v) {
+  document.querySelectorAll('#range button').forEach((b) => b.classList.toggle('on', b.dataset.r === range));
+  // Status
+  const s = $('status'); s.replaceChildren();
+  const st = v.status; const age = v.now - st.lastGrowth;
+  const live = el('span'); const dot = el('span', 'dot ' + (!st.logExists || st.error ? 'bad' : age < 120000 ? 'ok' : 'idle'));
+  live.append(dot, !st.logExists ? 'Logdatei nicht gefunden: ' + st.logPath : st.error ? 'Fehler: ' + st.error : age < 120000 ? 'Log wird gelesen' : 'Log gefunden, seit ' + Math.round(age / 60000) + ' min keine neuen Zeilen');
+  s.append(live);
+  if (v.me) s.append(el('span', null, 'Spieler: ' + v.me.name));
+  if (st.server) s.append(el('span', null, 'Server: ' + st.server));
+  if (st.lastCombatlog) s.append(el('span', null, 'Letzte Combatlog: ' + fmtTime(st.lastCombatlog)));
+  const r = v.rustplus;
+  if (r && r.enabled) {
+    const sp = el('span'); sp.append(el('span', 'dot ' + (r.connected && !r.error ? 'ok' : 'bad')), 'Rust+: ' + (r.error ? r.error : r.connected ? 'verbunden' : 'verbinde …'));
+    s.append(sp);
+    if (r.authExp) { const days = Math.floor((r.authExp - v.now) / 86400000); if (days < 4) s.append(el('span', null, 'Rust+-Anmeldung läuft ' + (days < 0 ? 'ab – bitte erneuern' : 'in ' + days + ' Tagen ab'))); }
+  }
+  // Team
+  const teamBox = $('team');
+  if (r && r.enabled && r.team.length) {
+    teamBox.hidden = false;
+    teamBox.replaceChildren(...r.team.map((m) => {
+      const d = el('div', 'member' + (m.isAlive ? '' : ' dead'));
+      d.append(el('span', 'dot ' + (m.isOnline ? 'ok' : '')), el('span', null, m.name));
+      const sub = [m.isOnline ? 'online' : 'offline']; if (!m.isAlive) sub.push('tot' + (m.deathTime ? ' seit ' + fmtTime(m.deathTime * 1000) : ''));
+      d.append(el('span', 'sub', sub.join(' · '))); return d;
+    }));
+  } else teamBox.hidden = true;
+  // Kacheln
+  const t = v.totals; const kd = t.pvpDeaths ? (t.kills / t.pvpDeaths).toLocaleString('de-DE', { maximumFractionDigits: 2 }) : (t.kills ? String(t.kills) : '–');
+  const tiles = [['k', t.kills, 'Kills (Spieler)'], ['d', t.pvpDeaths, 'Tode durch Spieler'], ['', kd, 'K/D'], ['', t.otherDeaths, 'Sonstige Tode'], ['', t.knownPlayers + ' / ' + t.players, 'Gegner mit Namen']];
+  $('tiles').replaceChildren(...tiles.map(([c, n, l]) => { const d = el('div', 'tile ' + c); d.append(el('div', 'n', String(n)), el('div', 'l', l)); return d; }));
+  // Hinweis
+  const missing = v.feed.filter((f) => f.kind === 'death' && f.type === 'player' && !f.hit).length;
+  const hint = $('hint'); hint.replaceChildren();
+  if (missing) { hint.hidden = false; hint.append(el('b', null, missing + (missing === 1 ? ' Tod' : ' Tode') + ' ohne Kampfdetails. '), 'Waffe, Distanz und deine eigenen Kills kommen nur ins Log, wenn du nach dem Kampf die Combatlog-Taste drückst.'); }
+  else hint.hidden = true;
+  // Verlauf
+  const feed = $('feed');
+  if (!v.feed.length) feed.replaceChildren(el('div', 'empty', 'Noch keine Ereignisse im gewählten Zeitraum.'));
+  else feed.replaceChildren(...v.feed.map((f) => {
+    const row = el('div', 'ev ' + f.kind + (f.type === 'suicide' ? ' self' : ''));
+    const tm = el('time', null, fmtTime(f.ts)); if (!sameDay(f.ts, v.now)) tm.append(el('small', null, fmtDay(f.ts)));
+    const body = el('div', 't'); const line = el('div');
+    if (f.kind === 'team') { line.append(el('span', 'who', f.name), ' ' + (TEAM_TEXT[f.event] || f.event)); }
+    else if (f.kind === 'kill') { line.append('Du hast ', whoEl(f.name, 'who'), ' getötet'); }
+    else if (f.type === 'suicide') { line.append('Suizid'); }
+    else if (f.type === 'player') { line.append(whoEl(f.name, 'who'), ' hat dich getötet'); }
+    else { line.append('Gestorben durch ', el('span', 'who', f.name)); }
+    body.append(line);
+    if (f.hit && hitText(f.hit)) body.append(el('div', 'meta', hitText(f.hit)));
+    else if (f.kind === 'death' && f.type === 'player') body.append(el('div', 'meta miss', 'Keine Combatlog zu diesem Kampf'));
+    if (f.assists && f.assists.length) body.append(el('div', 'meta', 'Auch beteiligt: ' + f.assists.join(', ')));
+    if (f.steamId) { const m = el('div', 'meta'); m.append(steamLink(f.steamId)); body.append(m); }
+    row.append(tm, body); return row;
+  }));
+  // Gegner (nicht neu zeichnen, solange eine Notiz bearbeitet wird)
+  if (document.activeElement && document.activeElement.classList.contains('note')) return;
+  const box = $('players');
+  if (!v.players.length) { box.replaceChildren(el('div', 'empty', 'Noch keine Gegner erfasst.')); return; }
+  const table = el('table'); const head = el('tr');
+  [['Spieler', ''], ['Tötete mich', 'num'], ['Von mir getötet', 'num'], ['Schaden aus / ein', 'num'], ['Zuletzt', ''], ['Notiz', '']].forEach(([h, c]) => head.append(el('th', c, h)));
+  table.append(head);
+  for (const p of v.players) {
+    const tr = el('tr'); const name = el('td', 'name');
+    if (p.name) name.append(whoEl(p.name)); else name.append(whoEl(p.note || 'player_' + p.entities[0], 'unknown'));
+    const sub = el('span', 'id'); if (p.entities.length) sub.append('player_' + p.entities.join(', player_'));
+    if (p.steamId) { if (p.entities.length) sub.append(' · '); sub.append(steamLink(p.steamId)); }
+    name.append(sub);
+    const note = el('input', 'note'); note.value = p.note; note.placeholder = p.name ? 'Notiz' : 'Name, falls bekannt'; note.maxLength = 80; note.setAttribute('aria-label', 'Notiz zu ' + (p.name || 'player_' + p.entities[0]));
+    note.addEventListener('change', () => fetch('/api/note', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: p.key, note: note.value }) }).then(() => { note.blur(); refresh(); }));
+    note.addEventListener('keydown', (e) => { if (e.key === 'Enter') note.blur(); });
+    const noteTd = el('td'); noteTd.append(note);
+    tr.append(name, el('td', 'num' + (p.killedMe ? ' hot' : ''), String(p.killedMe)), el('td', 'num' + (p.myKills ? ' good' : ''), String(p.myKills)),
+      el('td', 'num', p.dmgDealt + ' / ' + p.dmgTaken), el('td', null, (sameDay(p.lastTs, v.now) ? '' : fmtDay(p.lastTs) + ' ') + fmtTime(p.lastTs)), noteTd);
+    table.append(tr);
+  }
+  box.replaceChildren(table);
+}
+// ---------- Karte ----------
+const MTYPES = { enemy: ['Gegnerbasis', 'G'], home: ['Eigene Basis', 'B'], loot: ['Loot / Farm', 'L'], danger: ['Gefahr', '!'], note: ['Notiz', 'N'], death: ['Tod', '✕'] };
+const CELL = 146.25;
+const M = { key: null, meta: null, scale: 1, tx: 0, ty: 0, tool: null, layers: {}, pop: null, lastData: null };
+const view = $('mapview'), inner = $('mapinner');
+const w2p = (x, y) => { const m = M.meta, k = (m.width - 2 * m.oceanMargin) / m.mapSize; return [x * k + m.oceanMargin, m.height - (y * k + m.oceanMargin)]; };
+const p2w = (px, py) => { const m = M.meta, k = (m.width - 2 * m.oceanMargin) / m.mapSize; return [(px - m.oceanMargin) / k, (m.height - py - m.oceanMargin) / k]; };
+const gridRef = (x, y) => { const m = M.meta; if (x < 0 || y < 0 || x > m.mapSize || y > m.mapSize) return ''; const c = Math.floor(x / CELL), r = Math.floor((m.mapSize - y) / CELL); return colName(c) + r; };
+const colName = (c) => (c >= 26 ? String.fromCharCode(64 + Math.floor(c / 26)) : '') + String.fromCharCode(65 + (c % 26));
+const monName = (t) => t.replace(/_(display|monument)_name$/, '').replace(/_monument$/, '').replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/\b\w/g, (c) => c.toUpperCase());
+function applyTransform() { inner.style.transform = `translate(${M.tx}px, ${M.ty}px) scale(${M.scale})`; inner.style.setProperty('--inv', 1 / M.scale); if (M.meta) inner.classList.toggle('far', CELL * (M.meta.width - 2 * M.meta.oceanMargin) / M.meta.mapSize * M.scale < 36); placePop(); }
+function fitMap() { const m = M.meta, r = view.getBoundingClientRect(), pad = 250; const [x0, y0] = w2p(-pad, m.mapSize + pad), [x1, y1] = w2p(m.mapSize + pad, -pad); M.scale = Math.min(r.width / (x1 - x0), r.height / (y1 - y0)); M.tx = (r.width - (x0 + x1) * M.scale) / 2; M.ty = (r.height - (y0 + y1) * M.scale) / 2; applyTransform(); }
+function pin(cls, x, y) { const [px, py] = w2p(x, y); const d = el('div', 'pin ' + cls); d.style.left = px + 'px'; d.style.top = py + 'px'; return d; }
+function buildMap(meta) {
+  M.meta = meta; M.key = meta.key; closePop(); inner.replaceChildren();
+  inner.style.width = meta.width + 'px'; inner.style.height = meta.height + 'px';
+  const img = el('img'); img.src = '/api/map.jpg?k=' + encodeURIComponent(meta.key); img.width = meta.width; img.height = meta.height; img.alt = 'Karte des Servers'; inner.append(img);
+  const NS = 'http://www.w3.org/2000/svg'; const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('width', meta.width); svg.setAttribute('height', meta.height);
+  const grid = el('div'); const n = Math.ceil(meta.mapSize / CELL);
+  for (let i = 0; i <= n; i++) {
+    const v = Math.min(i * CELL, meta.mapSize);
+    for (const [a, b] of [[w2p(v, 0), w2p(v, meta.mapSize)], [w2p(0, meta.mapSize - v), w2p(meta.mapSize, meta.mapSize - v)]]) {
+      const l = document.createElementNS(NS, 'line'); l.setAttribute('x1', a[0]); l.setAttribute('y1', a[1]); l.setAttribute('x2', b[0]); l.setAttribute('y2', b[1]);
+      l.setAttribute('stroke', 'rgba(255,255,255,.16)'); l.setAttribute('stroke-width', '1'); l.setAttribute('vector-effect', 'non-scaling-stroke'); svg.append(l);
+    }
+  }
+  for (let c = 0; c < n; c++) for (let r = 0; r < n; r++) { if (c * CELL >= meta.mapSize || r * CELL >= meta.mapSize) continue; const g = pin('gridl', c * CELL, meta.mapSize - r * CELL); g.textContent = colName(c) + r; grid.append(g); }
+  const gridWrap = el('div'); gridWrap.append(svg, grid);
+  const mon = el('div');
+  for (const mo of meta.monuments) { if (/train_tunnel|DungeonBase|^Monument$|^$/.test(mo.token)) continue; const d = pin('mon', mo.x, mo.y); d.textContent = monName(mo.token); mon.append(d); }
+  M.layers = { grid: gridWrap, mon, events: el('div'), markers: el('div'), team: el('div') };
+  inner.append(gridWrap, mon, M.layers.events, M.layers.markers, M.layers.team);
+  toggles(); fitMap();
+}
+function toggles() { if (!M.layers.grid) return; M.layers.grid.style.display = $('showGrid').checked ? '' : 'none'; M.layers.mon.style.display = $('showMon').checked ? '' : 'none'; }
+$('showGrid').addEventListener('change', toggles); $('showMon').addEventListener('change', toggles); $('fit').addEventListener('click', fitMap);
+function renderMap(v) {
+  const r = v.rustplus, sec = $('mapsec');
+  if (!r || !r.enabled) { sec.hidden = true; return; }
+  sec.hidden = false; M.lastData = v;
+  if (!r.map) { if (!M.empty) { M.empty = el('div', 'mapempty', 'Karte wird geladen …'); view.append(M.empty); } return; }
+  if (M.empty) { M.empty.remove(); M.empty = null; }
+  if (M.key !== r.map.key) buildMap(r.map);
+  M.layers.events.replaceChildren(...(r.events || []).map((e) => { const d = pin('evt', e.x, e.y); d.append(el('span', 'p'), el('span', 'lbl', e.name)); return d; }));
+  M.layers.team.replaceChildren(...r.team.filter((m) => m.x || m.y).map((m) => { const d = pin('tm' + (v.me && m.steamId === v.me.steamId ? ' me' : '') + (m.isOnline ? '' : ' off') + (m.isAlive ? '' : ' dead'), m.x, m.y); d.append(el('span', 'p'), el('span', 'lbl', m.name)); return d; }));
+  M.layers.markers.replaceChildren(...v.markers.map((mk) => {
+    const d = pin('mk', mk.x, mk.y); const t = MTYPES[mk.type] || MTYPES.note;
+    d.append(el('span', 'badge t-' + mk.type, t[1]), el('span', 'lbl', mk.label || '')); d.title = t[0] + (mk.label ? ': ' + mk.label : '');
+    d.addEventListener('click', (e) => { e.stopPropagation(); openPop(mk); });
+    return d;
+  }));
+}
+// Werkzeuge
+const tools = $('tools');
+for (const [k, [name, letter]] of Object.entries(MTYPES)) {
+  if (k === 'death') continue;
+  const b = el('button'); b.type = 'button'; b.dataset.t = k; b.append(el('span', 'badge t-' + k, letter), name);
+  b.addEventListener('click', () => setTool(M.tool === k ? null : k)); tools.append(b);
+}
+function setTool(t) { M.tool = t; tools.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b.dataset.t === t); b.setAttribute('aria-pressed', b.dataset.t === t); }); view.classList.toggle('placing', !!t); $('maptip').textContent = t ? 'Auf die Karte klicken, um „' + MTYPES[t][0] + '“ zu setzen. Esc beendet.' : 'Markertyp wählen und klicken, oder einen Spielernamen aus Verlauf/Gegner auf die Karte ziehen.'; }
+setTool(null);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (M.pop) closePop(); else setTool(null); } });
+// Zoomen und Verschieben
+view.addEventListener('wheel', (e) => { if (!M.meta) return; e.preventDefault(); const r = view.getBoundingClientRect(), cx = e.clientX - r.left, cy = e.clientY - r.top; const f = e.deltaY < 0 ? 1.2 : 1 / 1.2; const ns = Math.max(0.1, Math.min(6, M.scale * f)); M.tx = cx - (cx - M.tx) * (ns / M.scale); M.ty = cy - (cy - M.ty) * (ns / M.scale); M.scale = ns; applyTransform(); }, { passive: false });
+let drag = null;
+view.addEventListener('pointerdown', (e) => { if (e.button !== 0 || e.target.closest('.pop') || e.target.closest('.mk')) return; drag = { x: e.clientX, y: e.clientY, tx: M.tx, ty: M.ty, moved: false }; view.setPointerCapture(e.pointerId); });
+view.addEventListener('pointermove', (e) => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (!drag.moved && Math.hypot(dx, dy) < 5) return; drag.moved = true; view.classList.add('drag'); M.tx = drag.tx + dx; M.ty = drag.ty + dy; applyTransform(); });
+view.addEventListener('pointerup', (e) => {
+  if (!drag) return; const d = drag; drag = null; view.classList.remove('drag');
+  if (d.moved || !M.meta) return;
+  if (M.pop) { closePop(); return; }
+  if (!M.tool) return;
+  const r = view.getBoundingClientRect(); const [x, y] = p2w((e.clientX - r.left - M.tx) / M.scale, (e.clientY - r.top - M.ty) / M.scale);
+  post({ x, y, type: M.tool, label: '' }).then((mk) => { if (mk && mk.id) { refresh(); openPop(mk, true); } });
+});
+view.addEventListener('dragover', (e) => { if (!M.meta || ![...e.dataTransfer.types].includes('application/x-rust-player')) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; view.classList.add('drop'); });
+view.addEventListener('dragleave', (e) => { if (!view.contains(e.relatedTarget)) view.classList.remove('drop'); });
+view.addEventListener('drop', (e) => {
+  const name = e.dataTransfer.getData('application/x-rust-player'); view.classList.remove('drop'); dragging = false;
+  if (!name || !M.meta) return; e.preventDefault();
+  const r = view.getBoundingClientRect(); const [x, y] = p2w((e.clientX - r.left - M.tx) / M.scale, (e.clientY - r.top - M.ty) / M.scale);
+  post({ x, y, type: 'enemy', label: name }).then((mk) => { if (mk && mk.id) refresh(); });
+});
+const post = (body) => fetch('/api/marker', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.ok ? r.json() : null).catch(() => null);
+function placePop() { if (!M.pop) return; const [px, py] = w2p(M.pop.mk.x, M.pop.mk.y); const r = view.getBoundingClientRect(); let x = px * M.scale + M.tx + 18, y = py * M.scale + M.ty - 20; x = Math.max(6, Math.min(r.width - 262, x)); y = Math.max(6, Math.min(r.height - 110, y)); M.pop.el.style.left = x + 'px'; M.pop.el.style.top = y + 'px'; }
+function closePop() { if (M.pop) { M.pop.el.remove(); M.pop = null; } }
+function openPop(mk, isNew) {
+  closePop();
+  const box = el('div', 'pop'); const t = MTYPES[mk.type] || MTYPES.note;
+  const head = el('div', 'row'); const title = el('span'); title.append(el('span', 'badge t-' + mk.type, t[1]), ' ' + t[0]); head.append(title, el('span', 'where', gridRef(mk.x, mk.y)));
+  const input = el('input'); input.value = mk.label || ''; input.maxLength = 60; input.placeholder = mk.type === 'enemy' ? 'Wer wohnt hier? (optional)' : 'Beschriftung (optional)'; input.setAttribute('aria-label', 'Beschriftung');
+  const save = () => post({ action: 'update', id: mk.id, label: input.value }).then(() => { closePop(); refresh(); });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); e.stopPropagation(); if (e.key === 'Escape') closePop(); });
+  const row = el('div', 'row'); const del = el('button', 'del', 'Löschen'); del.type = 'button'; del.addEventListener('click', () => post({ action: 'delete', id: mk.id }).then(() => { closePop(); refresh(); }));
+  const ok = el('button', null, 'Speichern'); ok.type = 'button'; ok.addEventListener('click', save); row.append(del, ok);
+  box.append(head, input, row); box.addEventListener('pointerdown', (e) => e.stopPropagation()); box.addEventListener('pointerup', (e) => e.stopPropagation()); box.addEventListener('wheel', (e) => e.stopPropagation());
+  view.append(box); M.pop = { el: box, mk }; placePop(); input.focus(); if (!isNew) input.select();
+}
+window.addEventListener('resize', () => { if (M.meta) applyTransform(); });
+// ---------- Einrichtung und Einstellungen ----------
+const dlg = $('dlg'); let settingsTimer = null, S = null, loginMsg = null;
+const api = (url, body) => fetch(url, body === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Fehler ' + r.status); return j; });
+const fmtDate = (ts) => new Date(ts).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+function btn(text, fn, cls) { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', fn); return b; }
+function check(text, checked, fn, sub) { const l = el('label', 'line'); const c = el('input'); c.type = 'checkbox'; c.checked = !!checked; c.addEventListener('change', () => fn(c.checked)); const t = el('span'); t.append(text); if (sub) t.append(el('span', 'sub', ' ' + sub)); l.append(c, t); return l; }
+async function loadSettings() { try { S = await api('/api/settings'); drawSettings(); } catch { /* naechster Versuch */ } }
+let topMsg = null;
+function saveSetting(body) { return api('/api/settings', body).then((s) => { S = s; topMsg = null; drawSettings(); refresh(); }).catch((e) => { topMsg = e.message; drawSettings(); }); }
+function drawSettings() {
+  if (!S) return;
+  const active = document.activeElement; if (active && active.id === 'logPath') return; // Eingabe nicht ueberschreiben
+  const b = $('dlgBody'); b.replaceChildren();
+  // Rust-Log
+  b.append(el('h3', null, '1 · Rust-Logdatei'));
+  b.append(el('p', S.logExists ? 'ok' : 'bad', S.logExists ? 'Logdatei gefunden.' : S.logPath ? 'Datei existiert noch nicht – sie entsteht, sobald Rust einmal gestartet wurde.' : 'Rust wurde nicht automatisch gefunden.'));
+  const row = el('div', 'frow'); const inp = el('input'); inp.type = 'text'; inp.id = 'logPath'; inp.value = S.logPath || ''; inp.placeholder = '…\\steamapps\\common\\Rust\\output_log.txt'; inp.setAttribute('aria-label', 'Pfad zur output_log.txt');
+  row.append(inp, btn('Speichern', () => { inp.blur(); saveSetting({ logPath: inp.value }); }), btn('Automatisch suchen', () => { inp.blur(); saveSetting({ detectLog: true }); }));
+  b.append(row); if (topMsg) b.append(el('p', 'err', topMsg));
+  b.append(el('p', 'sub', 'Die Datei liegt im Rust-Ordner deiner Steam-Bibliothek. Sie wird nur gelesen.'));
+  // Rust+
+  b.append(el('h3', null, '2 · Rust+ (Team, Karte, Events)'));
+  const r = S.rustplus;
+  if (r.loggedIn) b.append(el('p', r.authExp < Date.now() ? 'err' : 'ok', r.authExp < Date.now() ? 'Anmeldung abgelaufen – bitte erneuern.' : 'Mit Steam angemeldet, gültig bis ' + fmtDate(r.authExp) + '.'));
+  else b.append(el('p', 'bad', 'Noch nicht angemeldet.'));
+  const lr = el('div', 'frow');
+  const lb = btn(r.loginBusy ? 'Warte auf Anmeldung …' : r.loggedIn ? 'Anmeldung erneuern' : 'Mit Steam anmelden', () => { loginMsg = null; S.rustplus.loginBusy = true; drawSettings(); api('/api/rustplus/login', {}).then((s) => { S = s; loginMsg = { cls: 'ok', text: 'Anmeldung erfolgreich.' }; }).catch((e) => { loginMsg = { cls: 'err', text: e.message }; }).finally(() => { loadSettings(); refresh(); }); }, 'primary');
+  lb.disabled = r.loginBusy || !S.inApp; lr.append(lb);
+  if (r.loggedIn) lr.append(btn('Abmelden', () => api('/api/rustplus/logout', {}).then((s) => { S = s; loginMsg = null; drawSettings(); refresh(); })));
+  b.append(lr);
+  if (!S.inApp) b.append(el('p', 'sub', 'Die Anmeldung geht nur im App-Fenster, nicht im Browser.'));
+  if (loginMsg) b.append(el('p', loginMsg.cls, loginMsg.text));
+  b.append(el('p', 'sub', 'Es öffnet sich die Rust+-Seite von Facepunch mit der Steam-Anmeldung. Die Anmeldung gilt 14 Tage.'));
+  if (r.loggedIn) {
+    if (r.server) { b.append(el('p', r.connected ? 'ok' : 'bad', 'Server: ' + r.server.name + (r.connected ? ' – verbunden' : ' – nicht verbunden'))); if (r.error) b.append(el('p', 'err', r.error)); b.append(el('p', 'sub', 'Anderer Server oder nach einem Wipe: im Spiel erneut pairen, die App übernimmt ihn automatisch.')); }
+    else b.append(el('p', 'bad', 'Noch kein Server gepairt: im Spiel ESC → Rust+ → „Pair with Server“ drücken (oder „Resend Pair“). Die App erkennt das von selbst.'));
+  }
+  // Benachrichtigungen
+  b.append(el('h3', null, 'Team-Meldungen'));
+  const n = S.notify; const g1 = el('div', 'checks');
+  g1.append(check('online gekommen', n.online, (v) => saveSetting({ notify: { online: v } })), check('gestorben', n.death, (v) => saveSetting({ notify: { death: v } })), check('offline gegangen', n.offline, (v) => saveSetting({ notify: { offline: v } })));
+  const g2 = el('div', 'checks');
+  g2.append(check('Windows-Meldung', n.toast, (v) => saveSetting({ notify: { toast: v } })), check('Ton', n.sound, (v) => saveSetting({ notify: { sound: v } })), check('Ansage (Sprachausgabe)', n.speech, (v) => saveSetting({ notify: { speech: v } })));
+  const tr = el('div', 'frow'); tr.append(btn('Testen', () => api('/api/notify-test', {})));
+  b.append(g1, el('p', 'sub', 'Art der Meldung – Windows blendet Popups im Vollbildspiel aus, Ton und Ansage hörst du trotzdem:'), g2, tr);
+  // Start und Karte
+  b.append(el('h3', null, 'Start und Karte'));
+  if (S.autostart !== null) b.append(check('Mit Rust starten', S.openWithRust, (v) => saveSetting({ openWithRust: v }), '– läuft dafür ab der Windows-Anmeldung unsichtbar im Infobereich und öffnet das Fenster, sobald Rust startet.'));
+  b.append(check('Eigene Tode automatisch auf der Karte markieren', S.autoDeathMarkers, (v) => saveSetting({ autoDeathMarkers: v })));
+  if (S.update) {
+    const u = S.update; b.append(el('h3', null, 'Updates'));
+    let line = 'Version ' + u.current + (u.shell !== u.current ? ' (Programm ' + u.shell + ')' : '') + '. ';
+    if (u.checking) line += 'Suche nach Updates …'; else if (u.error) line += u.error + '.'; else if (u.available) line += (u.kind === 'full' ? 'Neue Vollversion ' : 'Update ') + u.latest + ' verfügbar.'; else if (u.lastCheck) line += 'Du hast die aktuelle Version.'; else line += 'Noch nicht geprüft.';
+    b.append(el('p', u.error ? 'bad' : u.available ? 'ok' : null, line));
+    const ur = el('div', 'frow'); ur.append(btn('Nach Updates suchen', () => { S.update.checking = true; drawSettings(); api('/api/update/check', {}).then((s) => { S = s; drawSettings(); refresh(); }).catch((e) => { topMsg = e.message; loadSettings(); }); }));
+    if (u.available && u.kind === 'update') ur.append(btn('Update ' + u.latest + ' installieren', installUpdate, 'primary'));
+    if (u.available && u.kind === 'full') ur.append(btn('Download-Seite öffnen', () => api('/api/update/open', {}), 'primary'));
+    b.append(ur, check('Beim Start und alle paar Stunden automatisch nach Updates suchen', S.checkUpdates, (v) => saveSetting({ checkUpdates: v })));
+  }
+  b.append(el('p', 'sub', 'Fenster schließen blendet die App nur aus; beenden über das Symbol im Infobereich (Rechtsklick → Beenden).'));
+}
+function openSettings() { loginMsg = null; topMsg = null; dlg.showModal(); loadSettings(); clearInterval(settingsTimer); settingsTimer = setInterval(loadSettings, 3000); }
+dlg.addEventListener('close', () => clearInterval(settingsTimer));
+$('dlgClose').addEventListener('click', () => dlg.close());
+$('openSettings').addEventListener('click', openSettings);
+function installUpdate() {
+  const box = $('updbar'); box.hidden = false; box.replaceChildren(el('div', 'txt', 'Update wird installiert, die App startet gleich neu …'));
+  api('/api/update/install', {}).then(() => { if (dlg.open) dlg.close(); setTimeout(() => location.reload(), 6000); }).catch((e) => { box.replaceChildren(el('div', 'txt', 'Update fehlgeschlagen: ' + e.message)); });
+}
+let updDismissed = null;
+function renderUpdate(v) {
+  const box = $('updbar'); const u = v.update;
+  if (!u || !u.available || u.installing || updDismissed === u.latest) { if (!u || !u.installing) box.hidden = true; return; }
+  if (box.dataset.v === u.latest && !box.hidden) return;
+  box.hidden = false; box.dataset.v = u.latest; box.replaceChildren();
+  const t = el('div', 'txt'); t.append((u.kind === 'full' ? 'Neue Vollversion ' : 'Update ') + u.latest + ' ist verfügbar (du hast ' + u.current + ').'); if (u.notes) t.append(el('span', 'sub', u.notes));
+  if (u.kind === 'full') t.append(el('span', 'sub', 'Diese Version muss als neue Zip heruntergeladen werden.'));
+  const later = el('button', 'hbtn', 'Später'); later.type = 'button'; later.addEventListener('click', () => { updDismissed = u.latest; box.hidden = true; });
+  const go = el('button', 'hbtn primary', u.kind === 'full' ? 'Download-Seite öffnen' : 'Jetzt installieren'); go.type = 'button'; go.addEventListener('click', u.kind === 'full' ? () => api('/api/update/open', {}) : installUpdate);
+  box.append(t, later, go);
+}
+function renderSetup(v) {
+  const box = $('setup'); const st = v.setup;
+  if (!st || (!st.needsLog && !st.needsLogin && !st.needsPairing)) { box.hidden = true; return; }
+  box.hidden = false; box.replaceChildren();
+  const ol = el('ol');
+  ol.append(el('li', st.needsLog ? 'todo' : 'done', 'Rust-Logdatei finden'), el('li', st.needsLogin ? 'todo' : 'done', 'Für Team und Karte: mit Steam bei Rust+ anmelden'), el('li', st.needsLogin || st.needsPairing ? 'todo' : 'done', 'Im Spiel pairen: ESC → Rust+ → „Pair with Server“'));
+  const b = el('button', 'hbtn', 'Einrichtung öffnen'); b.type = 'button'; b.addEventListener('click', openSettings);
+  box.append(ol, b);
+}
+async function refresh() {
+  if (dragging) return;
+  try { const r = await fetch('/api/state?since=' + sinceParam()); const v = await r.json(); render(v); renderMap(v); renderSetup(v); renderUpdate(v); }
+  catch { const s = $('status'); s.replaceChildren(); const sp = el('span'); sp.append(el('span', 'dot bad'), 'Tracker nicht erreichbar'); s.append(sp); }
+}
+refresh(); setInterval(refresh, 2000);
+</script>
+</body>
+</html>

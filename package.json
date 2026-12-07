@@ -1,0 +1,24 @@
+{
+  "name": "rust-tracker",
+  "productName": "Rust Tracker",
+  "version": "1.1.0",
+  "description": "Killfeed, Gegnerliste, Team-Status und Karte fÃ¼r Rust - liest das Client-Log und Rust+.",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "headless": "node cli.js",
+    "keygen": "node tools/keygen.js",
+    "release": "node tools/release.js",
+    "package": "electron-packager . \"Rust Tracker\" --platform=win32 --arch=x64 --out=dist --overwrite --icon=assets/icon.ico --prune=true --ignore=\"^/(dist|release|keys|tools|data|\\.git)\" --ignore=\"^/cli\\.js$\" --ignore=\"\\.log$\""
+  },
+  "dependencies": {
+    "@liamcottle/push-receiver": "0.0.3",
+    "@liamcottle/rustplus.js": "2.5.0"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.6.1"
+  },
+  "minShell": "1.1.0"
+}
