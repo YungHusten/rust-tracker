@@ -1,7 +1,7 @@
 {
   "name": "rust-tracker",
   "productName": "Rust Tracker",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Killfeed, Gegnerliste, Team-Status und Karte für Rust - liest das Client-Log und Rust+.",
   "main": "main.js",
   "private": true,

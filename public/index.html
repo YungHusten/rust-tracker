@@ -65,6 +65,26 @@
   .unknown { color: var(--muted); font-style: italic; }
   .hot { color: var(--death); font-weight: 650; } .good { color: var(--kill); font-weight: 650; }
   input.note { background: var(--bg); border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 5px 8px; font: inherit; font-size: 13px; width: 120px; }
+  .watchsec { margin-bottom: 18px; }
+  .whead { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  .whead h2 { border: 0; padding: 0; } .whead .tip { color: var(--muted); font-size: 12.5px; flex: 1; min-width: 200px; }
+  .whead input, .wadd input { background: var(--bg); border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 6px 8px; font: inherit; font-size: 13px; }
+  .wgroups { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; padding: 14px 16px; }
+  .wgroup { border: 1px solid var(--line); border-radius: 9px; background: var(--bg); min-width: 0; }
+  .wgroup.drop { border-color: var(--accent); border-style: dashed; }
+  .wgroup.alloff { border-color: var(--kill); }
+  .wg-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+  .wg-h b { font-size: 14px; overflow-wrap: anywhere; } .wg-h .sum { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+  .wgroup.alloff .sum { color: var(--kill); font-weight: 600; }
+  .wrow { display: grid; grid-template-columns: 14px 1fr auto; gap: 8px; align-items: center; padding: 7px 12px; font-size: 14px; }
+  .wrow .nm { overflow-wrap: anywhere; } .wrow .st { color: var(--muted); font-size: 12.5px; display: block; }
+  .wrow .dot { margin: 0; } .dot.rust { background: var(--death); } .dot.steam { background: var(--warn); }
+  .xbtn { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 15px; padding: 2px 6px; border-radius: 5px; } .xbtn:hover { color: var(--death); background: var(--panel2); }
+  .wadd { display: flex; gap: 6px; padding: 8px 12px 10px; } .wadd input { flex: 1; min-width: 0; }
+  .sbtn { background: var(--panel2); border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+  .sbtn:focus-visible, .xbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .wnote { padding: 0 16px 12px; color: var(--warn); font-size: 13px; }
+  .ev.watch .who { color: var(--warn); }
   .timers { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 18px; }
   .timer { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; min-width: 0; }
   .timer .tl { font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); font-weight: 600; }
@@ -168,6 +188,12 @@
   </section>
     <section class="feedsec"><h2>Verlauf</h2><div class="feed" id="feed"></div></section>
   </div>
+  <section class="watchsec" id="watchsec">
+    <div class="whead"><h2>Beobachtung</h2><span class="tip">Spielernamen aus Verlauf oder Gegner-Tabelle auf eine Gruppe ziehen, oder Name bzw. Steam-Profil-Link eintragen.</span>
+      <input id="newGroup" placeholder="Neue Gruppe, z. B. Nachbarn" maxlength="40" aria-label="Name der neuen Gruppe"><button class="sbtn" id="addGroup" type="button">Gruppe anlegen</button></div>
+    <div class="wnote" id="wnote" hidden></div>
+    <div class="wgroups" id="wgroups"></div>
+  </section>
   <section><h2>Gegner</h2><div class="tablewrap" id="players"></div></section>
 </div>
 <dialog id="dlg" aria-labelledby="dlgTitle">
@@ -187,10 +213,10 @@ const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateStrin
 const hitText = (h) => { const p = []; const w = weapon(h.weapon); if (w) p.push(w); if (AREAS[h.area]) p.push(AREAS[h.area]); if (h.distance) p.push(h.distance.toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' m'); return p.join(' · '); };
 let dragging = false;
 // Spielername, der sich auf die Karte ziehen laesst (setzt dort eine Gegnerbasis)
-const whoEl = (name, cls) => {
+const whoEl = (name, cls, steamId) => {
   const e = el('span', (cls || '') + ' dragname', name); e.draggable = true; e.title = 'Auf die Karte ziehen, um die Basis zu markieren';
-  e.addEventListener('dragstart', (ev) => { dragging = true; ev.dataTransfer.setData('application/x-rust-player', name); ev.dataTransfer.setData('text/plain', name); ev.dataTransfer.effectAllowed = 'copy'; });
-  e.addEventListener('dragend', () => { dragging = false; $('mapview').classList.remove('drop'); });
+  e.addEventListener('dragstart', (ev) => { dragging = true; ev.dataTransfer.setData('application/x-rust-player', name); if (steamId) ev.dataTransfer.setData('application/x-rust-steamid', steamId); ev.dataTransfer.setData('text/plain', name); ev.dataTransfer.effectAllowed = 'copy'; });
+  e.addEventListener('dragend', () => { dragging = false; $('mapview').classList.remove('drop'); document.querySelectorAll('.wgroup.drop').forEach((x) => x.classList.remove('drop')); });
   return e;
 };
 const steamLink = (id) => { const a = el('a', null, 'Steam-Profil'); a.href = 'https://steamcommunity.com/profiles/' + id; a.target = '_blank'; a.rel = 'noopener'; return a; };
@@ -247,11 +273,12 @@ function render(v) {
     const row = el('div', 'ev ' + f.kind + (f.type === 'suicide' ? ' self' : ''));
     const tm = el('time', null, fmtTime(f.ts)); if (!sameDay(f.ts, v.now)) tm.append(el('small', null, fmtDay(f.ts)));
     const body = el('div', 't'); const line = el('div');
-    if (f.kind === 'event') { line.append(el('span', 'who', f.name), f.key.startsWith('oil_') ? ' wurde ausgelöst' : ' ist erschienen'); }
+    if (f.kind === 'watch') { line.append(el('span', 'who', f.name), f.event === 'on' ? ' spielt wieder' : f.event === 'off' ? ' ist offline gegangen' : ': ganze Gruppe offline'); }
+    else if (f.kind === 'event') { line.append(el('span', 'who', f.name), f.key.startsWith('oil_') ? ' wurde ausgelöst' : ' ist erschienen'); }
     else if (f.kind === 'team') { line.append(el('span', 'who', f.name), ' ' + (TEAM_TEXT[f.event] || f.event)); }
-    else if (f.kind === 'kill') { line.append('Du hast ', whoEl(f.name, 'who'), ' getötet'); }
+    else if (f.kind === 'kill') { line.append('Du hast ', whoEl(f.name, 'who', f.steamId), ' getötet'); }
     else if (f.type === 'suicide') { line.append('Suizid'); }
-    else if (f.type === 'player') { line.append(whoEl(f.name, 'who'), ' hat dich getötet'); }
+    else if (f.type === 'player') { line.append(whoEl(f.name, 'who', f.steamId), ' hat dich getötet'); }
     else { line.append('Gestorben durch ', el('span', 'who', f.name)); }
     body.append(line);
     if (f.hit && hitText(f.hit)) body.append(el('div', 'meta', hitText(f.hit)));
@@ -269,7 +296,7 @@ function render(v) {
   table.append(head);
   for (const p of v.players) {
     const tr = el('tr'); const name = el('td', 'name');
-    if (p.name) name.append(whoEl(p.name)); else name.append(whoEl(p.note || 'player_' + p.entities[0], 'unknown'));
+    if (p.name) name.append(whoEl(p.name, '', p.steamId)); else name.append(whoEl(p.note || 'player_' + p.entities[0], 'unknown'));
     const sub = el('span', 'id'); if (p.entities.length) sub.append('player_' + p.entities.join(', player_'));
     if (p.steamId) { if (p.entities.length) sub.append(' · '); sub.append(steamLink(p.steamId)); }
     name.append(sub);
@@ -449,7 +476,7 @@ function drawSettings() {
   // Benachrichtigungen
   b.append(el('h3', null, 'Team-Meldungen'));
   const n = S.notify; const g1 = el('div', 'checks');
-  g1.append(check('online gekommen', n.online, (v) => saveSetting({ notify: { online: v } })), check('gestorben', n.death, (v) => saveSetting({ notify: { death: v } })), check('offline gegangen', n.offline, (v) => saveSetting({ notify: { offline: v } })));
+  g1.append(check('online gekommen', n.online, (v) => saveSetting({ notify: { online: v } })), check('gestorben', n.death, (v) => saveSetting({ notify: { death: v } })), check('offline gegangen', n.offline, (v) => saveSetting({ notify: { offline: v } })), check('Beobachtete Spieler und Gruppen', n.watch !== false, (v) => saveSetting({ notify: { watch: v } })));
   const g2 = el('div', 'checks');
   g2.append(check('Windows-Meldung', n.toast, (v) => saveSetting({ notify: { toast: v } })), check('Ton', n.sound, (v) => saveSetting({ notify: { sound: v } })), check('Ansage (Sprachausgabe)', n.speech, (v) => saveSetting({ notify: { speech: v } })));
   const tr = el('div', 'frow'); tr.append(btn('Testen', () => api('/api/notify-test', {})));
@@ -458,6 +485,17 @@ function drawSettings() {
   b.append(el('h3', null, 'Start und Karte'));
   if (S.autostart !== null) b.append(check('Mit Rust starten', S.openWithRust, (v) => saveSetting({ openWithRust: v }), '– läuft dafür ab der Windows-Anmeldung unsichtbar im Infobereich und öffnet das Fenster, sobald Rust startet.'));
   b.append(check('Eigene Tode automatisch auf der Karte markieren', S.autoDeathMarkers, (v) => saveSetting({ autoDeathMarkers: v })));
+  b.append(el('h3', null, 'Beobachtung – Datenquellen'));
+  const keyRow = (label, has, field, hint, srcInfo) => {
+    b.append(el('p', has ? (srcInfo && srcInfo.error ? 'err' : 'ok') : null, label + ': ' + (has ? (srcInfo && srcInfo.error ? 'Fehler – ' + srcInfo.error : 'hinterlegt' + (srcInfo && srcInfo.last ? ', zuletzt abgefragt ' + fmtTime(srcInfo.last) : '')) : 'nicht eingerichtet')));
+    const r2 = el('div', 'frow'); const i = el('input'); i.type = 'password'; i.autocomplete = 'off'; i.placeholder = has ? 'Neuen Schlüssel eintragen, um ihn zu ersetzen' : 'Schlüssel hier einfügen'; i.dataset.keep = '1'; i.className = 'num'; i.style.flex = '1'; i.style.minWidth = '220px'; i.setAttribute('aria-label', label);
+    r2.append(i, btn('Speichern', () => { if (i.value.trim()) { const val = i.value; i.value = ''; i.blur(); saveSetting({ [field]: val }); } }));
+    if (has) r2.append(btn('Entfernen', () => saveSetting({ [field]: '' })));
+    b.append(r2, el('p', 'sub', hint));
+  };
+  keyRow('Steam-API-Schlüssel', S.hasSteamKey, 'steamKey', 'Kostenlos unter steamcommunity.com/dev/apikey. Zeigt für Spieler mit öffentlichem Profil, ob sie gerade Rust spielen.', S.watchSources && S.watchSources.steam);
+  keyRow('BattleMetrics-Token', S.hasBmToken, 'bmToken', 'Braucht ein kostenpflichtiges BattleMetrics-Abo (Token unter battlemetrics.com/developers). Liefert die echte Spielerliste des Servers, auch für Spieler ohne Steam-Profil.', S.watchSources && S.watchSources.bm);
+  b.append(el('p', 'sub', 'Die Schlüssel liegen nur auf diesem PC in den App-Daten und werden nicht wieder angezeigt.'));
   if (S.eventRespawn) {
     b.append(el('h3', null, 'Event-Timer'));
     b.append(el('p', 'sub', 'Geschätzte Minuten, bis ein Event wiederkommt (leer = keine Schätzung). Beim Oil Rig zählt die Zeit ab dem Öffnen der Kiste.'));
@@ -501,6 +539,43 @@ function renderUpdate(v) {
   const go = el('button', 'hbtn primary', u.kind === 'full' ? 'Download-Seite öffnen' : 'Jetzt installieren'); go.type = 'button'; go.addEventListener('click', u.kind === 'full' ? () => api('/api/update/open', {}) : installUpdate);
   box.append(t, later, go);
 }
+// ---------- Beobachtung ----------
+const wpost = (body) => api('/api/watch', body).then((r) => { $('wnote').hidden = true; refresh(); return r; }).catch((e) => { const n = $('wnote'); n.hidden = false; n.textContent = e.message; });
+$('addGroup').addEventListener('click', () => { const i = $('newGroup'); if (i.value.trim()) wpost({ action: 'addGroup', name: i.value }).then(() => { i.value = ''; }); });
+$('newGroup').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('addGroup').click(); });
+const WSTATE = { server: ['ok', 'auf dem Server'], rust: ['rust', 'spielt Rust'], steam: ['steam', 'in Steam, nicht in Rust'], offline: ['', 'offline'], unknown: ['', 'unbekannt'] };
+function renderWatch(v) {
+  const w = v.watch; if (!w) { $('watchsec').hidden = true; return; }
+  const box = $('wgroups'); const a = document.activeElement;
+  if (a && box.contains(a) && a.tagName === 'INPUT') return;     // Eingabe nicht unterbrechen
+  const now = v.now; const kids = [];
+  if (!w.sources.steam.enabled && !w.sources.bm.enabled && w.groups.some((g) => g.players.length)) kids.push(Object.assign(el('div', 'wnote', 'Noch keine Datenquelle: In den Einstellungen einen Steam-API-Schlüssel oder ein BattleMetrics-Token eintragen.'), { style: 'grid-column: 1 / -1; padding: 0;' }));
+  for (const src of ['steam', 'bm']) if (w.sources[src].enabled && w.sources[src].error) kids.push(Object.assign(el('div', 'wnote', (src === 'steam' ? 'Steam: ' : 'BattleMetrics: ') + w.sources[src].error), { style: 'grid-column: 1 / -1; padding: 0;' }));
+  if (!w.groups.length) kids.push(el('div', 'empty', 'Noch keine Gruppe. Leg oben eine an oder zieh einen Spielernamen hierher – dann entsteht „Nachbarn“.'));
+  for (const g of w.groups) {
+    const allOff = g.players.length && !g.playing && !g.unknown;
+    const card = el('div', 'wgroup' + (allOff ? ' alloff' : '')); card.dataset.g = g.id;
+    const h = el('div', 'wg-h'); const sum = !g.players.length ? 'leer' : allOff ? 'alle offline' : g.playing + ' von ' + g.players.length + ' spielen' + (g.unknown ? ' · ' + g.unknown + ' unbekannt' : '');
+    const right = el('span'); right.append(el('span', 'sum', sum)); const del = el('button', 'xbtn', '✕'); del.type = 'button'; del.title = 'Gruppe löschen'; del.setAttribute('aria-label', 'Gruppe ' + g.name + ' löschen');
+    del.addEventListener('click', () => { if (del.dataset.sure) wpost({ action: 'removeGroup', id: g.id }); else { del.dataset.sure = '1'; del.textContent = 'wirklich?'; setTimeout(() => { delete del.dataset.sure; del.textContent = '✕'; }, 3000); } });
+    right.append(del); h.append(el('b', null, g.name), right); card.append(h);
+    for (const p of g.players) {
+      const ws = WSTATE[p.state] || WSTATE.unknown; const row = el('div', 'wrow');
+      const nm = el('span', 'nm'); nm.append(p.name); const st = el('span', 'st', (p.detail || ws[1]) + (p.since ? ' · seit ' + dur(now - p.since) : '')); if (p.steamId) { st.append(' · '); st.append(steamLink(p.steamId)); } nm.append(st);
+      const x = el('button', 'xbtn', '✕'); x.type = 'button'; x.title = 'Nicht mehr beobachten'; x.setAttribute('aria-label', p.name + ' nicht mehr beobachten'); x.addEventListener('click', () => wpost({ action: 'removePlayer', id: p.id }));
+      row.append(el('span', 'dot ' + ws[0]), nm, x); card.append(row);
+    }
+    const add = el('div', 'wadd'); const inp = el('input'); inp.placeholder = 'Name oder Steam-Profil-Link'; inp.maxLength = 200; inp.setAttribute('aria-label', 'Spieler zu ' + g.name + ' hinzufügen');
+    const go = el('button', 'sbtn', 'Hinzufügen'); go.type = 'button'; const doAdd = () => { if (inp.value.trim()) { const val = inp.value; inp.value = ''; inp.blur(); wpost({ action: 'addPlayer', input: val, group: g.id }); } };
+    go.addEventListener('click', doAdd); inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') doAdd(); });
+    add.append(inp, go); card.append(add); kids.push(card);
+  }
+  box.replaceChildren(...kids);
+}
+// Spielernamen auf eine Gruppe (oder die leere Flaeche) ziehen
+const wsec = $('watchsec');
+wsec.addEventListener('dragover', (e) => { if (![...e.dataTransfer.types].includes('application/x-rust-player')) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; document.querySelectorAll('.wgroup.drop').forEach((x) => x.classList.remove('drop')); const c = e.target.closest('.wgroup'); if (c) c.classList.add('drop'); });
+wsec.addEventListener('drop', (e) => { const name = e.dataTransfer.getData('application/x-rust-player'); if (!name) return; e.preventDefault(); dragging = false; const c = e.target.closest('.wgroup'); document.querySelectorAll('.wgroup.drop').forEach((x) => x.classList.remove('drop')); wpost({ action: 'addPlayer', name, steamId: e.dataTransfer.getData('application/x-rust-steamid') || undefined, group: c ? c.dataset.g : undefined }); });
 // ---------- Event-Timer ----------
 let timerData = null, clockSkew = 0;
 const dur = (ms) => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') + ' min'; };
@@ -535,7 +610,7 @@ function renderSetup(v) {
 }
 async function refresh() {
   if (dragging) return;
-  try { const r = await fetch('/api/state?since=' + sinceParam()); const v = await r.json(); render(v); renderMap(v); renderSetup(v); renderUpdate(v); renderTimers(v); }
+  try { const r = await fetch('/api/state?since=' + sinceParam()); const v = await r.json(); render(v); renderMap(v); renderSetup(v); renderUpdate(v); renderTimers(v); renderWatch(v); }
   catch { const s = $('status'); s.replaceChildren(); const sp = el('span'); sp.append(el('span', 'dot bad'), 'Tracker nicht erreichbar'); s.append(sp); }
 }
 refresh(); setInterval(refresh, 2000);

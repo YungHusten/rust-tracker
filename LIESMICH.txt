@@ -20,6 +20,12 @@ Karte und Timer
     selbst beobachtet hat, waehrend sie lief. "Wieder da"-Zeiten sind Schaetzwerte
     und in den Einstellungen aenderbar.
 
+Beobachtung
+  - Gruppen wie "Nachbarn" anlegen und Spielernamen hineinziehen. Die App meldet,
+    wenn jemand zu spielen beginnt, aufhoert oder die ganze Gruppe offline ist.
+  - Braucht eine Datenquelle (Einstellungen): Steam-API-Schluessel (kostenlos, nur
+    oeffentliche Profile) und/oder BattleMetrics-Token (kostenpflichtiges Abo).
+
 Gut zu wissen
   - Das Programm liest nur die Logdatei und nutzt die offizielle Rust+-Schnittstelle.
     Es greift nicht ins Spiel ein.

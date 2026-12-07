@@ -9,6 +9,7 @@ const { StringDecoder } = require('string_decoder');
 const teamLib = require('./team');
 const { notify } = require('./notify');
 const { findRustLog } = require('./steam');
+const { createWatch } = require('./watch');
 
 const TS_RE = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)\|0x[0-9a-fA-F]+\|(.*)$/;
 const PLAYER_RE = /^player_(\d+)$/;
@@ -20,7 +21,7 @@ const TIMER_LABELS = { cargo: 'Cargo', heli: 'Heli', chinook: 'Chinook', vendor:
 const OIL_RADIUS = 600;            // ein neuer Chinook so nah am Oil Rig = Rig wurde ausgeloest
 const CRATE_MS = 15 * 60 * 1000;   // Standardzeit, bis die gesperrte Kiste aufgeht
 const TEAM_TEXT = { online: 'ist online gekommen', offline: 'ist offline gegangen', death: 'ist gestorben', joined: 'ist dem Team beigetreten', left: 'hat das Team verlassen' };
-const DEFAULT_NOTIFY = { toast: true, sound: false, speech: false, volume: 80, online: true, offline: false, death: true };
+const DEFAULT_NOTIFY = { toast: true, sound: false, speech: false, volume: 80, online: true, offline: false, death: true, watch: true };
 
 function readJson(file, fallback) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } }
 function writeJson(file, obj) { fs.mkdirSync(path.dirname(file), { recursive: true }); const tmp = file + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(obj)); fs.renameSync(tmp, file); }
@@ -161,6 +162,13 @@ function createTracker(opts) {
     } finally { firstPoll = false; if (fd !== undefined) try { fs.closeSync(fd); } catch { /* egal */ } }
   }
   function setLogPath(p) { cfg.logPath = p || null; saveConfig(); resetTail(); status.logExists = false; firstPoll = true; poll(); }
+
+  // ---------- Beobachtungsliste ----------
+  const watch = createWatch({
+    state, cfg, save, saveNow, pollMs: opts.watchPollMs, fetch: opts.fetch,
+    getServer: () => status.server, getServerName: () => rp.serverName,
+    notify: (title, text) => notify(title, text, cfg.notify),
+  });
 
   // ---------- Kartenmarker ----------
   function addMarker(m) {
@@ -354,6 +362,7 @@ function createTracker(opts) {
       feedItems.push({ kind: 'kill', ts: h.ts, name: display(o), known: !!o.name, steamId: o.steamId, hit: { weapon: h.weapon, ammo: h.ammo, area: h.area, distance: h.distance } });
     }
     for (const t of state.teamEvents) if (t.ts >= since) feedItems.push(t);
+    for (const t of watch.events()) if (t.ts >= since) feedItems.push(t);
     const mapKey = rp.map ? rp.map.key : null;
     for (const e of state.events) if (e.mapKey === mapKey && e.start >= since && !e.approx) feedItems.push({ kind: 'event', ts: e.start, key: e.key, name: TIMER_LABELS[e.key] });
     feedItems.sort((a, b) => b.ts - a.ts);
@@ -368,6 +377,7 @@ function createTracker(opts) {
       feed: feedItems.slice(0, 200), players, rustplus: rp,
       markers: rp.map ? state.markers.filter((m) => m.mapKey === rp.map.key) : [],
       timers: timersView(),
+      watch: watch.view(),
       update: updater ? (({ current, latest, available, kind, notes, installing }) => ({ current, latest, available, kind, notes, installing }))(updater.status()) : null,
       setup: { needsLog: !status.logExists, needsLogin: !creds.authToken, needsPairing: !!creds.authToken && !creds.currentServer },
     };
@@ -392,6 +402,7 @@ function createTracker(opts) {
       version: opts.version || '', inApp: !!hooks.steamLogin,
       logPath: cfg.logPath, logExists: status.logExists,
       notify: cfg.notify, autoDeathMarkers: cfg.autoDeathMarkers, openWithRust: cfg.openWithRust, checkUpdates: cfg.checkUpdates, eventRespawn: cfg.eventRespawn,
+      hasSteamKey: !!cfg.steamKey, hasBmToken: !!cfg.bmToken, watchSources: watch.view().sources,
       update: updater ? updater.status() : null,
       autostart: hooks.getAutostart ? !!hooks.getAutostart() : null,
       rustplus: { loggedIn: !!creds.authToken, steamId: info ? info.steamId : null, authExp: info ? info.exp : null, loginBusy, server: srv ? { name: srv.name, pairedAt: srv.pairedAt } : null, connected: rp.connected, error: rp.error },
@@ -443,14 +454,20 @@ function createTracker(opts) {
     if (p === '/api/settings') return readBody(req, res, (b) => {
       if (typeof b.logPath === 'string') { const lp = b.logPath.trim().replace(/^"|"$/g, ''); if (lp && !/output_log\.txt$/i.test(lp)) throw new Error('Bitte den Pfad zur output_log.txt angeben'); setLogPath(lp); }
       if (b.detectLog) { const found = findRustLog(); if (!found) throw new Error('Rust wurde in keiner Steam-Bibliothek gefunden'); setLogPath(found); }
-      if (b.notify && typeof b.notify === 'object') { for (const k of ['toast', 'sound', 'speech', 'online', 'offline', 'death']) if (typeof b.notify[k] === 'boolean') cfg.notify[k] = b.notify[k]; if (Number.isFinite(b.notify.volume)) cfg.notify.volume = Math.max(0, Math.min(100, b.notify.volume)); }
+      if (b.notify && typeof b.notify === 'object') { for (const k of ['toast', 'sound', 'speech', 'online', 'offline', 'death', 'watch']) if (typeof b.notify[k] === 'boolean') cfg.notify[k] = b.notify[k]; if (Number.isFinite(b.notify.volume)) cfg.notify.volume = Math.max(0, Math.min(100, b.notify.volume)); }
       if (typeof b.autoDeathMarkers === 'boolean') cfg.autoDeathMarkers = b.autoDeathMarkers;
       if (b.eventRespawn && typeof b.eventRespawn === 'object') for (const k of ['oil_small', 'oil_large', 'cargo', 'heli']) if (k in b.eventRespawn) { const n = Number(b.eventRespawn[k]); cfg.eventRespawn[k] = Number.isFinite(n) && n > 0 && n <= 1440 ? Math.round(n) : null; }
+      // Zugangsschluessel werden nur gespeichert, nie wieder ausgegeben
+      let keysChanged = false;
+      if (typeof b.steamKey === 'string') { const k = b.steamKey.trim(); if (k && !/^[0-9A-Fa-f]{32}$/.test(k)) throw new Error('Der Steam-API-Schlüssel hat 32 Zeichen (0-9, A-F)'); cfg.steamKey = k || null; keysChanged = true; }
+      if (typeof b.bmToken === 'string') { const k = b.bmToken.trim(); if (k.length > 2000 || /\s/.test(k)) throw new Error('Ungültiges BattleMetrics-Token'); cfg.bmToken = k || null; keysChanged = true; }
+      if (keysChanged) setTimeout(() => watch.refresh().catch(() => {}), 50);
       if (typeof b.checkUpdates === 'boolean') { cfg.checkUpdates = b.checkUpdates; if (updater) updater.schedule(b.checkUpdates); }
       if (typeof b.openWithRust === 'boolean') { cfg.openWithRust = b.openWithRust; if (hooks.setAutostart) hooks.setAutostart(b.openWithRust); }
       saveConfig(); sendJson(res, settingsView());
     });
     if (p === '/api/notify-test') return readBody(req, res, () => { notify('Rust Team', 'Test: So klingt eine Team-Meldung', cfg.notify); sendJson(res, { ok: true }); });
+    if (p === '/api/watch') return readBody(req, res, async (b) => { const r = await watch.action(b); sendJson(res, r); });
     if (p === '/api/update/check') return readBody(req, res, async () => { if (!updater) throw new Error('Updates gibt es nur in der App'); await updater.check(); sendJson(res, settingsView()); });
     if (p === '/api/update/install') return readBody(req, res, async () => { if (!updater) throw new Error('Updates gibt es nur in der App'); saveNow(); await updater.install(); sendJson(res, { ok: true, restarting: true }); });
     if (p === '/api/update/open') return readBody(req, res, () => { if (updater) updater.openPage(); sendJson(res, { ok: true }); });
@@ -467,6 +484,7 @@ function createTracker(opts) {
       pollTimer = setInterval(poll, cfg.pollMs);
       startListener(); startRustPlus();
       if (updater) updater.schedule(cfg.checkUpdates);
+      watch.start();
       return new Promise((resolve, reject) => {
         const tryListen = (port, fallback) => {
           server.once('error', (e) => { if (e.code === 'EADDRINUSE' && fallback) tryListen(0, false); else reject(e); });
@@ -475,9 +493,9 @@ function createTracker(opts) {
         tryListen(opts.port || 3777, true);
       });
     },
-    stop() { if (updater) updater.stop(); clearInterval(pollTimer); flushPending(); saveNow(); stopRustPlus(); if (listener) { try { listener.destroy(); } catch { /* egal */ } } server.close(); },
+    stop() { watch.stop(); if (updater) updater.stop(); clearInterval(pollTimer); flushPending(); saveNow(); stopRustPlus(); if (listener) { try { listener.destroy(); } catch { /* egal */ } } server.close(); },
     flush() { flushPending(); },
-    buildView, settingsView,
+    buildView, settingsView, watch,
   };
 }
 module.exports = { createTracker };
