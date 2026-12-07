@@ -11,6 +11,7 @@
     --team: #6fb1e0; --death: #e2574c; --kill: #7fbf5a; --warn: #e0b04a;
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 "Segoe UI", system-ui, sans-serif; }
   .wrap { max-width: 1180px; margin: 0 auto; padding: 20px 20px 48px; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 18px; }
@@ -64,6 +65,15 @@
   .unknown { color: var(--muted); font-style: italic; }
   .hot { color: var(--death); font-weight: 650; } .good { color: var(--kill); font-weight: 650; }
   input.note { background: var(--bg); border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 5px 8px; font: inherit; font-size: 13px; width: 120px; }
+  .timers { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 18px; }
+  .timer { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; min-width: 0; }
+  .timer .tl { font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); font-weight: 600; }
+  .timer .tv { font-size: 15px; font-weight: 600; margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .timer .ts { font-size: 12.5px; color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .timer.on { border-color: var(--accent); } .timer.on .tv { color: var(--accent); }
+  .timer.soon .ts { color: var(--kill); }
+  .ev.event .who { color: #c38cff; }
+  .pin.mk.moving { cursor: grabbing; opacity: .85; z-index: 3; }
   .top { display: grid; grid-template-columns: minmax(0, 7fr) minmax(280px, 3fr); gap: 18px; margin-bottom: 18px; align-items: stretch; }
   .top:has(#mapsec[hidden]) { grid-template-columns: 1fr; }
   @media (max-width: 1000px) { .top { grid-template-columns: 1fr; } }
@@ -117,6 +127,7 @@
   .dbody p { margin: 6px 0; font-size: 14px; } .dbody .sub { color: var(--muted); font-size: 13px; }
   .dbody .ok { color: var(--kill); } .dbody .bad { color: var(--warn); } .dbody .err { color: var(--death); }
   .frow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+  .dbody input.num { background: var(--bg); border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 5px 7px; font: inherit; font-size: 13px; }
   .frow input[type=text] { flex: 1; min-width: 220px; background: var(--bg); border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 7px 9px; font: inherit; font-size: 13px; }
   dialog button { background: var(--panel2); border: 1px solid var(--line); color: var(--text); border-radius: 7px; padding: 7px 12px; font: inherit; font-size: 13px; cursor: pointer; }
   dialog button.primary { background: var(--accent); border-color: var(--accent); color: #140b06; font-weight: 600; }
@@ -139,6 +150,7 @@
   <div class="setup" id="updbar" hidden></div>
   <div class="setup" id="setup" hidden></div>
   <div class="team" id="team" hidden></div>
+  <div class="timers" id="timers" hidden></div>
   <div class="tiles" id="tiles"></div>
   <div class="hint" id="hint" hidden></div>
   <div class="top">
@@ -149,6 +161,7 @@
       <span class="tip" id="maptip"></span>
       <label><input type="checkbox" id="showGrid" checked> Raster</label>
       <label><input type="checkbox" id="showMon" checked> Monumente</label>
+      <label><input type="checkbox" id="showDeaths" checked> Todesmarker</label>
       <div class="tools"><button id="fit" type="button">Ganze Karte</button></div>
     </div>
     <div class="mapview" id="mapview"><div class="mapinner" id="mapinner"></div></div>
@@ -234,7 +247,8 @@ function render(v) {
     const row = el('div', 'ev ' + f.kind + (f.type === 'suicide' ? ' self' : ''));
     const tm = el('time', null, fmtTime(f.ts)); if (!sameDay(f.ts, v.now)) tm.append(el('small', null, fmtDay(f.ts)));
     const body = el('div', 't'); const line = el('div');
-    if (f.kind === 'team') { line.append(el('span', 'who', f.name), ' ' + (TEAM_TEXT[f.event] || f.event)); }
+    if (f.kind === 'event') { line.append(el('span', 'who', f.name), f.key.startsWith('oil_') ? ' wurde ausgelöst' : ' ist erschienen'); }
+    else if (f.kind === 'team') { line.append(el('span', 'who', f.name), ' ' + (TEAM_TEXT[f.event] || f.event)); }
     else if (f.kind === 'kill') { line.append('Du hast ', whoEl(f.name, 'who'), ' getötet'); }
     else if (f.type === 'suicide') { line.append('Suizid'); }
     else if (f.type === 'player') { line.append(whoEl(f.name, 'who'), ' hat dich getötet'); }
@@ -303,8 +317,13 @@ function buildMap(meta) {
   inner.append(gridWrap, mon, M.layers.events, M.layers.markers, M.layers.team);
   toggles(); fitMap();
 }
-function toggles() { if (!M.layers.grid) return; M.layers.grid.style.display = $('showGrid').checked ? '' : 'none'; M.layers.mon.style.display = $('showMon').checked ? '' : 'none'; }
-$('showGrid').addEventListener('change', toggles); $('showMon').addEventListener('change', toggles); $('fit').addEventListener('click', fitMap);
+for (const id of ['showGrid', 'showMon', 'showDeaths']) { const saved = localStorage.getItem(id); if (saved !== null) $(id).checked = saved === '1'; }
+function toggles() {
+  for (const id of ['showGrid', 'showMon', 'showDeaths']) localStorage.setItem(id, $(id).checked ? '1' : '0');
+  if (!M.layers.grid) return; M.layers.grid.style.display = $('showGrid').checked ? '' : 'none'; M.layers.mon.style.display = $('showMon').checked ? '' : 'none';
+  if (M.lastData) drawMarkers(M.lastData);
+}
+for (const id of ['showGrid', 'showMon', 'showDeaths']) $(id).addEventListener('change', toggles); $('fit').addEventListener('click', fitMap);
 function renderMap(v) {
   const r = v.rustplus, sec = $('mapsec');
   if (!r || !r.enabled) { sec.hidden = true; return; }
@@ -314,10 +333,32 @@ function renderMap(v) {
   if (M.key !== r.map.key) buildMap(r.map);
   M.layers.events.replaceChildren(...(r.events || []).map((e) => { const d = pin('evt', e.x, e.y); d.append(el('span', 'p'), el('span', 'lbl', e.name)); return d; }));
   M.layers.team.replaceChildren(...r.team.filter((m) => m.x || m.y).map((m) => { const d = pin('tm' + (v.me && m.steamId === v.me.steamId ? ' me' : '') + (m.isOnline ? '' : ' off') + (m.isAlive ? '' : ' dead'), m.x, m.y); d.append(el('span', 'p'), el('span', 'lbl', m.name)); return d; }));
-  M.layers.markers.replaceChildren(...v.markers.map((mk) => {
+  drawMarkers(v);
+}
+// Marker zeichnen. Ziehen verschiebt einen Marker, ein Klick oeffnet ihn.
+function drawMarkers(v) {
+  if (M.dragMk || !M.layers.markers) return;             // waehrend des Ziehens nicht neu zeichnen
+  const showDeaths = $('showDeaths').checked;
+  M.layers.markers.replaceChildren(...v.markers.filter((mk) => showDeaths || mk.type !== 'death').map((mk) => {
     const d = pin('mk', mk.x, mk.y); const t = MTYPES[mk.type] || MTYPES.note;
-    d.append(el('span', 'badge t-' + mk.type, t[1]), el('span', 'lbl', mk.label || '')); d.title = t[0] + (mk.label ? ': ' + mk.label : '');
-    d.addEventListener('click', (e) => { e.stopPropagation(); openPop(mk); });
+    d.append(el('span', 'badge t-' + mk.type, t[1]), el('span', 'lbl', mk.label || '')); d.title = t[0] + (mk.label ? ': ' + mk.label : '') + ' – ziehen zum Verschieben';
+    d.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return; e.stopPropagation(); e.preventDefault();
+      const g = M.dragMk = { x: e.clientX, y: e.clientY, moved: false, wx: mk.x, wy: mk.y }; d.setPointerCapture(e.pointerId);
+      const move = (ev) => {
+        if (!g.moved && Math.hypot(ev.clientX - g.x, ev.clientY - g.y) < 5) return;
+        if (!g.moved) { g.moved = true; d.classList.add('moving'); closePop(); }
+        const r = view.getBoundingClientRect(); const px = (ev.clientX - r.left - M.tx) / M.scale, py = (ev.clientY - r.top - M.ty) / M.scale;
+        d.style.left = px + 'px'; d.style.top = py + 'px'; [g.wx, g.wy] = p2w(px, py);
+      };
+      const up = () => {
+        d.removeEventListener('pointermove', move); d.removeEventListener('pointerup', up); d.removeEventListener('pointercancel', up); M.dragMk = null;
+        if (!g.moved) { openPop(mk); return; }
+        d.classList.remove('moving'); mk.x = g.wx; mk.y = g.wy;
+        post({ action: 'update', id: mk.id, x: g.wx, y: g.wy }).then(() => refresh());
+      };
+      d.addEventListener('pointermove', move); d.addEventListener('pointerup', up); d.addEventListener('pointercancel', up);
+    });
     return d;
   }));
 }
@@ -379,7 +420,7 @@ let topMsg = null;
 function saveSetting(body) { return api('/api/settings', body).then((s) => { S = s; topMsg = null; drawSettings(); refresh(); }).catch((e) => { topMsg = e.message; drawSettings(); }); }
 function drawSettings() {
   if (!S) return;
-  const active = document.activeElement; if (active && active.id === 'logPath') return; // Eingabe nicht ueberschreiben
+  const active = document.activeElement; if (active && (active.id === 'logPath' || active.dataset.keep)) return; // Eingabe nicht ueberschreiben
   const b = $('dlgBody'); b.replaceChildren();
   // Rust-Log
   b.append(el('h3', null, '1 · Rust-Logdatei'));
@@ -417,6 +458,17 @@ function drawSettings() {
   b.append(el('h3', null, 'Start und Karte'));
   if (S.autostart !== null) b.append(check('Mit Rust starten', S.openWithRust, (v) => saveSetting({ openWithRust: v }), '– läuft dafür ab der Windows-Anmeldung unsichtbar im Infobereich und öffnet das Fenster, sobald Rust startet.'));
   b.append(check('Eigene Tode automatisch auf der Karte markieren', S.autoDeathMarkers, (v) => saveSetting({ autoDeathMarkers: v })));
+  if (S.eventRespawn) {
+    b.append(el('h3', null, 'Event-Timer'));
+    b.append(el('p', 'sub', 'Geschätzte Minuten, bis ein Event wiederkommt (leer = keine Schätzung). Beim Oil Rig zählt die Zeit ab dem Öffnen der Kiste.'));
+    const g = el('div', 'checks');
+    for (const [k, name] of [['oil_small', 'Oil Rig (klein)'], ['oil_large', 'Oil Rig (groß)'], ['cargo', 'Cargo'], ['heli', 'Heli']]) {
+      const l = el('label', 'line'); const i = el('input'); i.type = 'number'; i.min = 1; i.max = 1440; i.value = S.eventRespawn[k] || ''; i.style.width = '70px'; i.className = 'num'; i.dataset.keep = '1';
+      i.addEventListener('change', () => saveSetting({ eventRespawn: { [k]: i.value === '' ? null : Number(i.value) } }));
+      l.append(i, el('span', null, name)); g.append(l);
+    }
+    b.append(g);
+  }
   if (S.update) {
     const u = S.update; b.append(el('h3', null, 'Updates'));
     let line = 'Version ' + u.current + (u.shell !== u.current ? ' (Programm ' + u.shell + ')' : '') + '. ';
@@ -449,6 +501,29 @@ function renderUpdate(v) {
   const go = el('button', 'hbtn primary', u.kind === 'full' ? 'Download-Seite öffnen' : 'Jetzt installieren'); go.type = 'button'; go.addEventListener('click', u.kind === 'full' ? () => api('/api/update/open', {}) : installUpdate);
   box.append(t, later, go);
 }
+// ---------- Event-Timer ----------
+let timerData = null, clockSkew = 0;
+const dur = (ms) => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') + ' min'; };
+const clock = (ms) => { const sec = Math.max(0, Math.ceil(ms / 1000)); return String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0'); };
+function renderTimers(v) { if (v) { timerData = v.timers || []; clockSkew = v.now - Date.now(); } drawTimers(); }
+function drawTimers() {
+  const box = $('timers'); if (!timerData || !timerData.length) { box.hidden = true; return; }
+  box.hidden = false; const now = Date.now() + clockSkew;
+  box.replaceChildren(...timerData.map((t) => {
+    const c = el('div', 'timer'); let main, sub = '';
+    if (t.oil) {
+      if (!t.start) main = 'noch nicht beobachtet';
+      else if (now < t.crateOpenAt) { c.classList.add('on'); main = 'Kiste offen in ' + clock(t.crateOpenAt - now); sub = 'ausgelöst vor ' + dur(now - t.start); }
+      else { main = 'ausgelöst vor ' + dur(now - t.start); if (t.respawnMin) { const at = t.crateOpenAt + t.respawnMin * 60000; if (now < at) sub = 'wieder da in ca. ' + dur(at - now); else { sub = 'sollte wieder da sein'; c.classList.add('soon'); } } }
+    } else if (t.active) { c.classList.add('on'); main = 'aktiv'; sub = (t.approx ? 'seit mind. ' : 'seit ') + dur(now - t.start); }
+    else if (t.end) { main = 'weg seit ' + (t.approxEnd ? 'höchstens ' : '') + dur(now - t.end); if (t.respawnMin) { const at = t.end + t.respawnMin * 60000; if (now < at) sub = 'wieder da in ca. ' + dur(at - now); else { sub = 'sollte wieder da sein'; c.classList.add('soon'); } } else if (!t.approx && !t.approxEnd) sub = 'war ' + dur(t.end - t.start) + ' da'; }
+    else main = 'noch nicht beobachtet';
+    c.append(el('div', 'tl', t.label), el('div', 'tv', main)); if (sub) c.append(el('div', 'ts', sub));
+    c.title = 'Beobachtet über Rust+, nur solange die App läuft. Schätzwerte lassen sich in den Einstellungen ändern.';
+    return c;
+  }));
+}
+setInterval(drawTimers, 1000);
 function renderSetup(v) {
   const box = $('setup'); const st = v.setup;
   if (!st || (!st.needsLog && !st.needsLogin && !st.needsPairing)) { box.hidden = true; return; }
@@ -460,7 +535,7 @@ function renderSetup(v) {
 }
 async function refresh() {
   if (dragging) return;
-  try { const r = await fetch('/api/state?since=' + sinceParam()); const v = await r.json(); render(v); renderMap(v); renderSetup(v); renderUpdate(v); }
+  try { const r = await fetch('/api/state?since=' + sinceParam()); const v = await r.json(); render(v); renderMap(v); renderSetup(v); renderUpdate(v); renderTimers(v); }
   catch { const s = $('status'); s.replaceChildren(); const sp = el('span'); sp.append(el('span', 'dot bad'), 'Tracker nicht erreichbar'); s.append(sp); }
 }
 refresh(); setInterval(refresh, 2000);

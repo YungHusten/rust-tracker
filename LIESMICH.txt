@@ -14,6 +14,12 @@ Im Spiel
     Nur dann stehen Waffe, Distanz und eigene Kills im Log.
   - Namen von Gegnern lernt der Tracker, sobald sie dich einmal getoetet haben.
 
+Karte und Timer
+  - Marker lassen sich mit der Maus verschieben; ein Klick oeffnet sie.
+  - Die Event-Timer (Cargo, Heli, Oil Rig ...) zeigen nur, was die App ueber Rust+
+    selbst beobachtet hat, waehrend sie lief. "Wieder da"-Zeiten sind Schaetzwerte
+    und in den Einstellungen aenderbar.
+
 Gut zu wissen
   - Das Programm liest nur die Logdatei und nutzt die offizielle Rust+-Schnittstelle.
     Es greift nicht ins Spiel ein.

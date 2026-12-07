@@ -8,7 +8,10 @@ const { execFileSync } = require('child_process');
 const root = path.join(__dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const cfg = JSON.parse(fs.readFileSync(path.join(root, 'update-config.json'), 'utf8'));
-const args = process.argv.slice(2); const full = args.includes('--full'); const notes = args.find((a) => !a.startsWith('--')) || 'Version ' + pkg.version;
+const args = process.argv.slice(2); const full = args.includes('--full');
+// Text der Aenderungen: als Argument oder mit --notes-file=<datei> (fuer mehrere Zeilen)
+const nf = args.find((a) => a.startsWith('--notes-file='));
+const notes = (nf ? fs.readFileSync(path.resolve(root, nf.slice(13)), 'utf8').trim() : args.find((a) => !a.startsWith('--'))) || 'Version ' + pkg.version;
 // gh liegt nach frischer Installation evtl. noch nicht im PATH der laufenden Konsole
 const GH_DEFAULT = 'C:\\Program Files\\GitHub CLI\\gh.exe';
 const GH = fs.existsSync(GH_DEFAULT) ? GH_DEFAULT : 'gh';
@@ -44,6 +47,14 @@ if (full) {
     run('tar', ['-a', '-c', '-f', zip, dir], { cwd: path.join(root, 'dist') });
   }
   assets.push(path.join('dist', zip));
+}
+// Ohne neue Zip: fuer Neuinstallationen auf die letzte Vollversion verweisen
+if (!full) {
+  try {
+    const rels = JSON.parse(out(GH, ['api', `repos/${cfg.repo}/releases?per_page=30`]) || '[]');
+    const withZip = rels.find((r) => (r.assets || []).some((x) => /\.zip$/.test(x.name)));
+    if (withZip) fs.appendFileSync(path.join(root, rel, 'notes.txt'), `\nNeuinstallation: die Zip von ${withZip.html_url} laden; die App bietet dieses Update danach selbst an.\n`);
+  } catch { /* Hinweis ist optional */ }
 }
 // 3. Release anlegen - ab jetzt finden die Apps das Update
 run(GH, ['release', 'create', tag, ...assets, '--repo', cfg.repo, '--title', 'Rust Tracker ' + pkg.version, '--notes-file', path.join(rel, 'notes.txt')]);

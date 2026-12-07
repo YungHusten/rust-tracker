@@ -14,6 +14,11 @@ const TS_RE = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)\|0x[0-9a-fA-F]+\|(.*
 const PLAYER_RE = /^player_(\d+)$/;
 const MARKER_TYPES = ['enemy', 'home', 'loot', 'danger', 'note', 'death'];
 const EVENT_TYPES = { 4: 'Chinook', CH47: 'Chinook', 5: 'Cargo', CargoShip: 'Cargo', 6: 'Crate', Crate: 'Crate', 8: 'Heli', PatrolHelicopter: 'Heli', 9: 'Händler', TravellingVendor: 'Händler' };
+// Event-Timer: Schluessel je Rust+-Markertyp und Anzeigenamen
+const EVENT_KEYS = { Chinook: 'chinook', Cargo: 'cargo', Heli: 'heli', 'Händler': 'vendor' };
+const TIMER_LABELS = { cargo: 'Cargo', heli: 'Heli', chinook: 'Chinook', vendor: 'Händler', oil_small: 'Oil Rig (klein)', oil_large: 'Oil Rig (groß)' };
+const OIL_RADIUS = 600;            // ein neuer Chinook so nah am Oil Rig = Rig wurde ausgeloest
+const CRATE_MS = 15 * 60 * 1000;   // Standardzeit, bis die gesperrte Kiste aufgeht
 const TEAM_TEXT = { online: 'ist online gekommen', offline: 'ist offline gegangen', death: 'ist gestorben', joined: 'ist dem Team beigetreten', left: 'hat das Team verlassen' };
 const DEFAULT_NOTIFY = { toast: true, sound: false, speech: false, volume: 80, online: true, offline: false, death: true };
 
@@ -29,12 +34,14 @@ function createTracker(opts) {
 
   // ---------- Einstellungen und Zustand ----------
   const cfg = Object.assign({ logPath: null, pollMs: 1000, autoDeathMarkers: true, openWithRust: false, checkUpdates: true }, readJson(F.config, {}));
+  // Geschaetzte Minuten bis ein Event wiederkommt (nur Anzeige, einstellbar)
+  cfg.eventRespawn = Object.assign({ oil_small: 30, oil_large: 30, cargo: null, heli: null }, cfg.eventRespawn);
   const updater = opts.updater || null;
   cfg.notify = Object.assign({}, DEFAULT_NOTIFY, cfg.notify);
   const saveConfig = () => writeJson(F.config, cfg);
   if (!cfg.logPath) { cfg.logPath = findRustLog(); if (cfg.logPath) saveConfig(); }
 
-  const state = Object.assign({ me: null, deaths: [], hits: [], identities: {}, notes: {}, teamEvents: [], markers: [] }, readJson(F.state, {}));
+  const state = Object.assign({ me: null, deaths: [], hits: [], identities: {}, notes: {}, teamEvents: [], markers: [], events: [] }, readJson(F.state, {}));
   let saveTimer = null;
   const saveNow = () => { if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; } try { writeJson(F.state, state); } catch (e) { console.error('Speichern fehlgeschlagen:', e.message); } };
   const save = () => { if (!saveTimer) saveTimer = setTimeout(saveNow, 500); };
@@ -180,7 +187,7 @@ function createTracker(opts) {
     rp.authExp = info ? info.exp : null;
     if (!srv) return;
     if (!creds.authToken && !(srv.ip && srv.port)) return;
-    const c = conn = { stopped: false, client: null, teamTimer: null, evTimer: null, retry: null, prev: null };
+    const c = conn = { stopped: false, client: null, teamTimer: null, evTimer: null, retry: null, prev: null, seenIds: null };
     Object.assign(rp, { enabled: true, serverName: srv.name, playerId: String(srv.playerId) });
 
     const applyTeam = (teamInfo) => {
@@ -196,9 +203,36 @@ function createTracker(opts) {
       if (events.length) { if (state.teamEvents.length > 2000) state.teamEvents.splice(0, state.teamEvents.length - 2000); save(); }
     };
     const pollTeam = () => c.client.request({ getTeamInfo: {} }).then((r) => { if (c.stopped) return; rp.error = null; if (r.teamInfo) applyTeam(r.teamInfo); }).catch((e) => { if (!c.stopped) rp.error = e.message; });
+    // Fuehrt Buch, wann Events auftauchen und verschwinden (nur solange die App laeuft).
+    const trackEvents = (markers) => {
+      if (!rp.map) return;                               // ohne Karte kein Bezug zum Wipe
+      const now = Date.now(), mapKey = rp.map.key, first = c.seenIds === null;
+      const open = (key) => state.events.find((e) => e.key === key && e.mapKey === mapKey && e.end === null);
+      const present = new Set(markers.map((m) => EVENT_KEYS[EVENT_TYPES[m.type]]).filter(Boolean));
+      let changed = false;
+      for (const key of Object.values(EVENT_KEYS)) {
+        const o = open(key);
+        // approx: Beginn bzw. Ende lag vor dem Start der App und ist nur geschaetzt
+        if (present.has(key) && !o) { state.events.push({ key, mapKey, start: now, end: null, approx: first }); changed = true; }
+        if (!present.has(key) && o) { o.end = now; if (first) o.approxEnd = true; changed = true; }
+      }
+      // Oil Rig: ein neu auftauchender Chinook in der Naehe eines Rigs bringt die schweren Scientists
+      const ids = new Set(markers.filter((m) => EVENT_TYPES[m.type] === 'Chinook').map((m) => String(m.id)));
+      if (!first) for (const m of markers) {
+        if (EVENT_TYPES[m.type] !== 'Chinook' || c.seenIds.has(String(m.id))) continue;
+        for (const mon of rp.map.monuments) {
+          const key = mon.token === 'oil_rig_small' ? 'oil_small' : mon.token === 'large_oil_rig' ? 'oil_large' : null;
+          if (key && Math.hypot(m.x - mon.x, m.y - mon.y) <= OIL_RADIUS) { state.events.push({ key, mapKey, start: now, end: now }); changed = true; }
+        }
+      }
+      c.seenIds = ids;
+      if (changed) { if (state.events.length > 1000) state.events.splice(0, state.events.length - 1000); save(); }
+    };
     const pollEvents = () => c.client.request({ getMapMarkers: {} }).then((r) => {
       if (c.stopped) return;
-      rp.events = ((r.mapMarkers && r.mapMarkers.markers) || []).filter((m) => EVENT_TYPES[m.type]).map((m) => ({ name: EVENT_TYPES[m.type], x: m.x, y: m.y }));
+      const markers = ((r.mapMarkers && r.mapMarkers.markers) || []).filter((m) => EVENT_TYPES[m.type]);
+      rp.events = markers.map((m) => ({ name: EVENT_TYPES[m.type], x: m.x, y: m.y }));
+      trackEvents(markers);
     }).catch(() => { /* naechster Versuch */ });
     const loadMap = async () => {
       const info2 = (await c.client.request({ getInfo: {} })).info;
@@ -218,8 +252,8 @@ function createTracker(opts) {
       client.on('connected', () => {
         rp.connected = true; rp.error = null;
         pollTeam(); c.teamTimer = setInterval(pollTeam, 5000);
-        loadMap().catch((e) => { if (!c.stopped) console.error('Karte konnte nicht geladen werden:', e.message); });
-        pollEvents(); c.evTimer = setInterval(pollEvents, 15000);
+        c.seenIds = null;
+        loadMap().then(pollEvents, pollEvents); c.evTimer = setInterval(pollEvents, opts.eventPollMs || 10000);
       });
       client.on('error', (e) => { rp.error = /\b40[13]\b/.test(e.message) ? 'Anmeldung abgelaufen oder abgelehnt – bitte in den Einstellungen neu anmelden' : e.message; });
       client.on('broadcast', (b) => { if (b.teamChanged && b.teamChanged.teamInfo) applyTeam(b.teamChanged.teamInfo); });
@@ -320,6 +354,8 @@ function createTracker(opts) {
       feedItems.push({ kind: 'kill', ts: h.ts, name: display(o), known: !!o.name, steamId: o.steamId, hit: { weapon: h.weapon, ammo: h.ammo, area: h.area, distance: h.distance } });
     }
     for (const t of state.teamEvents) if (t.ts >= since) feedItems.push(t);
+    const mapKey = rp.map ? rp.map.key : null;
+    for (const e of state.events) if (e.mapKey === mapKey && e.start >= since && !e.approx) feedItems.push({ kind: 'event', ts: e.start, key: e.key, name: TIMER_LABELS[e.key] });
     feedItems.sort((a, b) => b.ts - a.ts);
 
     const pvpDeaths = deaths.filter((d) => d.type === 'player').length;
@@ -331,9 +367,23 @@ function createTracker(opts) {
       totals: { pvpDeaths, otherDeaths: deaths.length - pvpDeaths, kills, knownPlayers: players.filter((p) => p.name).length, players: players.length },
       feed: feedItems.slice(0, 200), players, rustplus: rp,
       markers: rp.map ? state.markers.filter((m) => m.mapKey === rp.map.key) : [],
+      timers: timersView(),
       update: updater ? (({ current, latest, available, kind, notes, installing }) => ({ current, latest, available, kind, notes, installing }))(updater.status()) : null,
       setup: { needsLog: !status.logExists, needsLogin: !creds.authToken, needsPairing: !!creds.authToken && !creds.currentServer },
     };
+  }
+  function timersView() {
+    if (!rp.map) return [];
+    const has = (token) => rp.map.monuments.some((m) => m.token === token);
+    const keys = ['cargo', 'heli', 'chinook', 'vendor']; if (has('oil_rig_small')) keys.push('oil_small'); if (has('large_oil_rig')) keys.push('oil_large');
+    return keys.map((key) => {
+      const list = state.events.filter((e) => e.key === key && e.mapKey === rp.map.key);
+      const last = list[list.length - 1] || null;
+      const oil = key.startsWith('oil_');
+      const t = { key, label: TIMER_LABELS[key], oil, active: !!last && last.end === null, start: last ? last.start : null, end: last ? last.end : null, approx: !!(last && last.approx), approxEnd: !!(last && last.approxEnd), count: list.length, respawnMin: cfg.eventRespawn[key] || null };
+      if (oil && last) t.crateOpenAt = last.start + CRATE_MS;
+      return t;
+    });
   }
   function settingsView() {
     const info = creds.authToken ? reg.tokenInfo(creds.authToken) : null;
@@ -341,7 +391,7 @@ function createTracker(opts) {
     return {
       version: opts.version || '', inApp: !!hooks.steamLogin,
       logPath: cfg.logPath, logExists: status.logExists,
-      notify: cfg.notify, autoDeathMarkers: cfg.autoDeathMarkers, openWithRust: cfg.openWithRust, checkUpdates: cfg.checkUpdates,
+      notify: cfg.notify, autoDeathMarkers: cfg.autoDeathMarkers, openWithRust: cfg.openWithRust, checkUpdates: cfg.checkUpdates, eventRespawn: cfg.eventRespawn,
       update: updater ? updater.status() : null,
       autostart: hooks.getAutostart ? !!hooks.getAutostart() : null,
       rustplus: { loggedIn: !!creds.authToken, steamId: info ? info.steamId : null, authExp: info ? info.exp : null, loginBusy, server: srv ? { name: srv.name, pairedAt: srv.pairedAt } : null, connected: rp.connected, error: rp.error },
@@ -382,6 +432,7 @@ function createTracker(opts) {
         const m = state.markers.find((x) => x.id === b.id); if (!m) throw new Error('unbekannt');
         if (typeof b.label === 'string') m.label = b.label.trim().slice(0, 60);
         if (MARKER_TYPES.includes(b.type)) m.type = b.type;
+        if (Number.isFinite(b.x) && Number.isFinite(b.y) && rp.map) { const lim2 = rp.map.mapSize + 1000; if (b.x < -1000 || b.y < -1000 || b.x > lim2 || b.y > lim2) throw new Error('außerhalb der Karte'); m.x = b.x; m.y = b.y; }
         saveNow(); return sendJson(res, m);
       }
       if (!rp.map || !MARKER_TYPES.includes(b.type) || !Number.isFinite(b.x) || !Number.isFinite(b.y)) throw new Error('ungültig');
@@ -394,6 +445,7 @@ function createTracker(opts) {
       if (b.detectLog) { const found = findRustLog(); if (!found) throw new Error('Rust wurde in keiner Steam-Bibliothek gefunden'); setLogPath(found); }
       if (b.notify && typeof b.notify === 'object') { for (const k of ['toast', 'sound', 'speech', 'online', 'offline', 'death']) if (typeof b.notify[k] === 'boolean') cfg.notify[k] = b.notify[k]; if (Number.isFinite(b.notify.volume)) cfg.notify.volume = Math.max(0, Math.min(100, b.notify.volume)); }
       if (typeof b.autoDeathMarkers === 'boolean') cfg.autoDeathMarkers = b.autoDeathMarkers;
+      if (b.eventRespawn && typeof b.eventRespawn === 'object') for (const k of ['oil_small', 'oil_large', 'cargo', 'heli']) if (k in b.eventRespawn) { const n = Number(b.eventRespawn[k]); cfg.eventRespawn[k] = Number.isFinite(n) && n > 0 && n <= 1440 ? Math.round(n) : null; }
       if (typeof b.checkUpdates === 'boolean') { cfg.checkUpdates = b.checkUpdates; if (updater) updater.schedule(b.checkUpdates); }
       if (typeof b.openWithRust === 'boolean') { cfg.openWithRust = b.openWithRust; if (hooks.setAutostart) hooks.setAutostart(b.openWithRust); }
       saveConfig(); sendJson(res, settingsView());
